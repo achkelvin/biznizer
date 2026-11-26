@@ -1,0 +1,187 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+
+import { AppNav } from "@/components/top-nav";
+import { createCustomer, deleteCustomer, getCustomers, getCustomerStats, updateCustomer, type Customer, type CustomerStats } from "@/lib/customers/repository";
+import { text, useLocale, type Text } from "@/lib/locale";
+import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
+
+const rowActionClass = "rounded-lg px-2.5 py-1.5 text-xs font-semibold transition";
+const emptyForm = { name: "", phone: "", notes: "", discountPct: "" };
+
+export default function CustomersPage() {
+  const { formatMoney, formatDate, t, tx } = useLocale();
+  const [role, setRole] = useState<StoreRole | null>(null);
+  const [roleLoaded, setRoleLoaded] = useState(false);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [stats, setStats] = useState<Map<string, CustomerStats>>(new Map());
+  const [search, setSearch] = useState("");
+  const [form, setForm] = useState(emptyForm);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [status, setStatus] = useState<Text>(text("Loading customers...", "Memuat pelanggan..."));
+
+  const canEdit = role === "owner" || role === "manager";
+
+  const load = useCallback(async (message?: Text) => {
+    try {
+      const [currentRole, rows, statRows] = await Promise.all([getCurrentUserRole(), getCustomers(), getCustomerStats()]);
+      setRole(currentRole);
+      setCustomers(rows);
+      setStats(statRows);
+      setStatus(message ?? text(`${rows.length} customers`, `${rows.length} pelanggan`));
+    } catch (error) {
+      setStatus(error instanceof Error ? text(error.message) : text("Could not load customers.", "Gagal memuat pelanggan."));
+    } finally {
+      setRoleLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    const task = window.setTimeout(() => void load(), 0);
+    return () => window.clearTimeout(task);
+  }, [load]);
+
+  const shown = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    const rows = query ? customers.filter((customer) => `${customer.name} ${customer.phone}`.toLowerCase().includes(query)) : customers;
+    // Best customers first: most spent, then name.
+    return [...rows].sort((left, right) => (stats.get(right.id)?.spent ?? 0) - (stats.get(left.id)?.spent ?? 0) || left.name.localeCompare(right.name));
+  }, [customers, search, stats]);
+
+  const members = customers.filter((customer) => customer.discountPct > 0).length;
+
+  async function run(working: Text, done: Text, action: () => Promise<unknown>) {
+    setIsSaving(true);
+    setStatus(working);
+    try {
+      await action();
+      await load(done);
+      return true;
+    } catch (error) {
+      setStatus(error instanceof Error ? text(error.message) : text("Something went wrong.", "Terjadi kesalahan."));
+      return false;
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  function startEdit(customer: Customer) {
+    setConfirmingDelete(null);
+    setEditingId(customer.id);
+    setForm({ name: customer.name, phone: customer.phone, notes: customer.notes, discountPct: customer.discountPct ? String(customer.discountPct) : "" });
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setForm(emptyForm);
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input = { name: form.name, phone: form.phone, notes: form.notes, discountPct: Number(form.discountPct) || 0 };
+    const name = input.name.trim();
+    const saved = editingId
+      ? await run(text("Saving customer...", "Menyimpan pelanggan..."), text(`${name} updated`, `${name} diperbarui`), () => updateCustomer(editingId, input))
+      : await run(text("Adding customer...", "Menambah pelanggan..."), text(`${name} added`, `${name} ditambahkan`), () => createCustomer(input));
+    if (saved) cancelEdit();
+  }
+
+  async function handleDelete(customer: Customer) {
+    setConfirmingDelete(null);
+    if (await run(text("Deleting customer...", "Menghapus pelanggan..."), text(`${customer.name} deleted`, `${customer.name} dihapus`), () => deleteCustomer(customer.id)) && editingId === customer.id) cancelEdit();
+  }
+
+  if (!canEdit) {
+    return <main className="min-h-full min-w-0 flex-1 text-ink"><AppNav title={t("Customers", "Pelanggan")} /><div className="mx-auto max-w-2xl p-6 sm:p-10">{roleLoaded ? <p className="rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-brand-strong">{t("The customer list is restricted to managers and owners. Staff can still add a customer from the POS.", "Daftar pelanggan hanya untuk manajer dan pemilik. Staf tetap bisa menambah pelanggan dari kasir.")}</p> : <p className="text-sm text-muted">{t("Loading...", "Memuat...")}</p>}</div></main>;
+  }
+
+  return (
+    <main className="min-h-full min-w-0 flex-1 text-ink">
+      <AppNav title={t("Customers", "Pelanggan")} subtitle={t("Regulars, members and what they buy", "Pelanggan tetap, member, dan belanja mereka")} />
+
+      <div className="mx-auto grid max-w-7xl grid-cols-1 gap-6 p-6 sm:p-10 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <section className="surface min-w-0 p-5 sm:p-6">
+          <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-sm text-muted">{t(`${members} members with a discount`, `${members} member dengan diskon`)}</p>
+              <h2 className="mt-1 text-3xl font-semibold tracking-tight text-ink">{t("Customers", "Pelanggan")}</h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <input aria-label={t("Search customers", "Cari pelanggan")} className="field px-3 py-2 text-sm outline-none" placeholder={t("Search name or phone", "Cari nama atau telepon")} type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
+              <span aria-live="polite" className="pill bg-brand-soft text-brand-strong">{tx(status)}</span>
+            </div>
+          </div>
+
+          <div className="inset-panel overflow-x-auto">
+            <div className="min-w-[600px]">
+              <div className="grid grid-cols-[minmax(150px,1fr)_80px_110px_120px_130px] gap-3 border-b border-ink/10 bg-white/40 px-5 py-3 text-[11px] font-bold uppercase tracking-[0.16em] text-muted">
+                <span>{t("Customer", "Pelanggan")}</span>
+                <span className="text-right">{t("Visits", "Kunjungan")}</span>
+                <span className="text-right">{t("Spent", "Belanja")}</span>
+                <span className="text-right">{t("Last visit", "Terakhir datang")}</span>
+                <span className="text-right">{t("Actions", "Aksi")}</span>
+              </div>
+              {shown.length === 0 ? <p className="p-8 text-sm text-muted">{search ? t("No customer matches that search.", "Tidak ada pelanggan yang cocok.") : t("No customers yet. Add one here or from the POS.", "Belum ada pelanggan. Tambahkan di sini atau dari kasir.")}</p> : shown.map((customer) => {
+                const row = stats.get(customer.id);
+                return (
+                  <div className={`grid grid-cols-[minmax(150px,1fr)_80px_110px_120px_130px] items-center gap-3 border-b border-ink/10 px-5 py-4 last:border-0 ${editingId === customer.id ? "bg-white/70" : ""}`} key={customer.id}>
+                    <div className="min-w-0">
+                      <p className="font-semibold leading-snug text-ink">{customer.name}{customer.discountPct > 0 ? <span className="ml-2 rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-semibold text-success">{t(`Member ${customer.discountPct}%`, `Member ${customer.discountPct}%`)}</span> : null}</p>
+                      <p className="mt-1 truncate text-xs text-muted">{[customer.phone, customer.notes].filter(Boolean).join(" · ") || "—"}</p>
+                    </div>
+                    <span className="text-right text-sm">{row?.visits ?? 0}</span>
+                    <span className="text-right text-sm font-semibold">{formatMoney(row?.spent ?? 0)}</span>
+                    <span className="text-right text-xs text-muted">{row?.lastVisit ? formatDate(row.lastVisit, { dateStyle: "medium" }) : "—"}</span>
+                    <div className="flex justify-end gap-1">
+                      {confirmingDelete === customer.id ? (
+                        <>
+                          <button className={`${rowActionClass} bg-brand-strong text-white hover:bg-ink`} disabled={isSaving} onClick={() => void handleDelete(customer)} type="button">{t("Confirm", "Konfirmasi")}</button>
+                          <button className={`${rowActionClass} text-muted hover:bg-white/70`} onClick={() => setConfirmingDelete(null)} type="button">{t("Cancel", "Batal")}</button>
+                        </>
+                      ) : (
+                        <>
+                          <button aria-label={t(`Edit ${customer.name}`, `Ubah ${customer.name}`)} className={`${rowActionClass} text-ink hover:bg-white/70`} onClick={() => startEdit(customer)} type="button">{t("Edit", "Ubah")}</button>
+                          <button aria-label={t(`Delete ${customer.name}`, `Hapus ${customer.name}`)} className={`${rowActionClass} text-brand-strong hover:bg-danger-soft`} onClick={() => setConfirmingDelete(customer.id)} type="button">{t("Delete", "Hapus")}</button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        <form className="surface h-fit p-5 sm:p-6 xl:sticky xl:top-24" onSubmit={(event) => void handleSubmit(event)}>
+          <h2 className="text-xl font-semibold text-ink">{editingId ? t("Edit customer", "Ubah pelanggan") : t("Add customer", "Tambah pelanggan")}</h2>
+          <p className="mt-2 text-sm leading-6 text-muted">{t("Give a member discount to take a percentage off every sale they make at the POS.", "Beri diskon member untuk memotong persentase dari setiap belanja mereka di kasir.")}</p>
+          <div className="mt-6 space-y-4">
+            <label className="block text-sm font-semibold text-ink">
+              {t("Name", "Nama")}
+              <input required className="input-field" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-sm font-semibold text-ink">
+                {t("Phone / WhatsApp", "Telepon / WhatsApp")}
+                <input className="input-field" inputMode="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
+              </label>
+              <label className="block text-sm font-semibold text-ink">
+                {t("Member discount", "Diskon member")} (%)
+                <input className="input-field" max="100" min="0" placeholder="0" step="0.5" type="number" value={form.discountPct} onChange={(event) => setForm({ ...form, discountPct: event.target.value })} />
+              </label>
+            </div>
+            <label className="block text-sm font-semibold text-ink">
+              {t("Notes", "Catatan")}
+              <textarea className="input-field min-h-24 resize-none" placeholder={t("e.g. favourite scents, birthday", "mis. aroma favorit, ulang tahun")} value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
+            </label>
+          </div>
+          <button className="primary-btn mt-6 w-full py-4" disabled={isSaving} type="submit">{editingId ? t("Save changes", "Simpan perubahan") : t("Add customer", "Tambah pelanggan")}</button>
+          {editingId ? <button className="secondary-btn mt-2 w-full" onClick={cancelEdit} type="button">{t("Cancel", "Batal")}</button> : null}
+        </form>
+      </div>
+    </main>
+  );
+}

@@ -13,6 +13,8 @@ export type SalesReport = {
   /** Cost of goods sold: units x the product's cost at the time of sale. */
   cogs: number;
   grossProfit: number;
+  /** Member discounts given. Revenue is already after them. */
+  discounts: number;
   transactions: number;
   units: number;
   averageTicket: number;
@@ -54,12 +56,17 @@ export function buildSalesReport(sales: SaleDetail[], from: string, to: string):
   const paymentRows = new Map<string, PaymentRow>();
   let revenue = 0;
   let cogs = 0;
+  let discounts = 0;
   let units = 0;
 
   for (const sale of sales) {
     const saleUnits = sale.items.reduce((sum, item) => sum + item.quantity, 0);
     revenue += sale.total;
+    discounts += sale.discount ?? 0;
     units += saleUnits;
+    // A sale-wide discount is shared across its items, so product revenue adds up to the sale total.
+    const itemsTotal = sale.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+    const paidShare = itemsTotal > 0 ? sale.total / itemsTotal : 1;
 
     const dateKey = localDateKey(sale.createdAt);
     const day = dayRows.get(dateKey) ?? { date: dateKey, transactions: 0, units: 0, revenue: 0 };
@@ -78,7 +85,7 @@ export function buildSalesReport(sales: SaleDetail[], from: string, to: string):
       const lineCost = item.quantity * (item.unitCost ?? 0);
       cogs += lineCost;
       product.units += item.quantity;
-      product.revenue += item.quantity * item.unitPrice;
+      product.revenue += item.quantity * item.unitPrice * paidShare;
       product.cost += lineCost;
       product.profit = product.revenue - product.cost;
       productRows.set(item.productId, product);
@@ -91,6 +98,7 @@ export function buildSalesReport(sales: SaleDetail[], from: string, to: string):
     revenue,
     cogs,
     grossProfit: revenue - cogs,
+    discounts,
     transactions: sales.length,
     units,
     averageTicket: sales.length > 0 ? revenue / sales.length : 0,

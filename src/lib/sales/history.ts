@@ -7,6 +7,11 @@ export type SaleRecord = {
   total: number;
   paymentMethod: "cash" | "card" | "other";
   createdAt: string;
+  /** Missing on sales made before customers were tracked. */
+  customerId?: string | null;
+  customerName?: string | null;
+  /** Amount taken off the items (USD). total is already after it. */
+  discount?: number;
 };
 
 export type SaleDetail = SaleRecord & {
@@ -25,6 +30,8 @@ type SaleRow = {
   total: number | string;
   payment_method: "cash" | "card" | "other";
   created_at: string;
+  customer_id: string | null;
+  discount: number | string | null;
 };
 
 export async function getRecentSales(): Promise<SaleRecord[]> {
@@ -34,7 +41,7 @@ export async function getRecentSales(): Promise<SaleRecord[]> {
 
   const { data, error } = await createClient()
     .from("sales")
-    .select("id, total, payment_method, created_at")
+    .select("id, total, payment_method, created_at, customer_id, discount")
     .eq("store_id", storeId)
     .order("created_at", { ascending: false })
     .limit(50);
@@ -46,6 +53,8 @@ export async function getRecentSales(): Promise<SaleRecord[]> {
     total: Number(sale.total),
     paymentMethod: sale.payment_method,
     createdAt: sale.created_at,
+    customerId: sale.customer_id,
+    discount: Number(sale.discount ?? 0),
   }));
 }
 
@@ -57,7 +66,7 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
   const supabase = createClient();
   const { data: sale, error: saleError } = await supabase
     .from("sales")
-    .select("id, total, payment_method, created_at")
+    .select("id, total, payment_method, created_at, customer_id, discount")
     .eq("store_id", storeId)
     .eq("id", saleId)
     .maybeSingle();
@@ -81,12 +90,16 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
 
   const productNames = new Map((products ?? []).map((product) => [product.id, product.name]));
   const typedSale = sale as SaleRow;
+  const { data: customerRow } = typedSale.customer_id ? await supabase.from("customers").select("name").eq("id", typedSale.customer_id).maybeSingle() : { data: null };
 
   return {
     id: typedSale.id,
     total: Number(typedSale.total),
     paymentMethod: typedSale.payment_method,
     createdAt: typedSale.created_at,
+    customerId: typedSale.customer_id,
+    customerName: customerRow?.name ?? null,
+    discount: Number(typedSale.discount ?? 0),
     items: (itemRows ?? []).map((item) => ({
       productId: item.product_id,
       productName: productNames.get(item.product_id) ?? "Deleted product",
@@ -114,7 +127,7 @@ export async function getSalesInRange(from: Date, to: Date): Promise<SaleDetail[
   for (let page = 0; ; page += 1) {
     const { data, error } = await supabase
       .from("sales")
-      .select("id, total, payment_method, created_at")
+      .select("id, total, payment_method, created_at, customer_id, discount")
       .eq("store_id", storeId)
       .gte("created_at", from.toISOString())
       .lt("created_at", to.toISOString())
@@ -155,5 +168,5 @@ export async function getSalesInRange(from: Date, to: Date): Promise<SaleDetail[
     itemsBySale.set(item.sale_id, list);
   }
 
-  return sales.map((sale) => ({ id: sale.id, total: Number(sale.total), paymentMethod: sale.payment_method, createdAt: sale.created_at, items: itemsBySale.get(sale.id) ?? [] }));
+  return sales.map((sale) => ({ id: sale.id, total: Number(sale.total), paymentMethod: sale.payment_method, createdAt: sale.created_at, customerId: sale.customer_id, discount: Number(sale.discount ?? 0), items: itemsBySale.get(sale.id) ?? [] }));
 }

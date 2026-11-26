@@ -7,7 +7,9 @@
 
 import { demoProducts } from "@/lib/catalog/demo-products";
 import type { CatalogCategory, CatalogProductChanges, NewCatalogProduct } from "@/lib/catalog/repository";
+import type { Bundle, BundleInput } from "@/lib/bundles/repository";
 import type { CatalogProduct } from "@/lib/catalog/types";
+import type { Customer, CustomerInput, CustomerSale } from "@/lib/customers/repository";
 import type { Expense, ExpenseInput } from "@/lib/expenses/repository";
 import type { InventoryMovement } from "@/lib/inventory/repository";
 import { offlineDatabase } from "@/lib/offline/database";
@@ -100,7 +102,7 @@ export async function demoDeleteCategory(categoryId: string) {
 // ---------- Sales ----------
 
 export async function demoRecordSale(payload: SalePayload) {
-  await db.transaction("rw", db.demoProducts, db.demoSales, async () => {
+  await db.transaction("rw", db.demoProducts, db.demoSales, db.demoCustomers, async () => {
     if (await db.demoSales.get(payload.saleId)) return; // Already recorded, e.g. a retried sync.
 
     const items: SaleDetail["items"] = [];
@@ -112,13 +114,15 @@ export async function demoRecordSale(payload: SalePayload) {
       items.push({ productId: product.id, productName: product.name, quantity: line.quantity, unitPrice: line.unitPrice, unitCost: product.cost ?? 0 });
     }
 
-    await db.demoSales.put({ id: payload.saleId, total: payload.total, paymentMethod: payload.paymentMethod, createdAt: new Date().toISOString(), items });
+    const customer = payload.customerId ? await db.demoCustomers.get(payload.customerId) : undefined;
+    if (payload.customerId && !customer) throw new Error("Customer not found.");
+    await db.demoSales.put({ id: payload.saleId, total: payload.total, paymentMethod: payload.paymentMethod, createdAt: new Date().toISOString(), items, customerId: customer?.id ?? null, customerName: customer?.name ?? null, discount: payload.discount ?? 0 });
   });
 }
 
 export async function demoGetRecentSales(): Promise<SaleRecord[]> {
   const sales = await db.demoSales.orderBy("createdAt").reverse().limit(50).toArray();
-  return sales.map(({ id, total, paymentMethod, createdAt }) => ({ id, total, paymentMethod, createdAt }));
+  return sales.map(({ id, total, paymentMethod, createdAt, customerId, customerName, discount }) => ({ id, total, paymentMethod, createdAt, customerId, customerName, discount }));
 }
 
 export async function demoGetSaleDetail(saleId: string): Promise<SaleDetail | null> {
@@ -317,6 +321,77 @@ export async function demoCompleteProductionBatch(batchId: string, consumptions:
     }
     await db.demoBatches.update(batchId, { status: "completed" });
   });
+}
+
+// ---------- Customers ----------
+
+/** First visit: one member, so the member discount can be tried at the POS straight away. */
+async function seedCustomers() {
+  if ((await db.demoCustomers.count()) === 0) await db.demoCustomers.put({ id: "cust-sari", name: "Sari Wulandari", phone: "0812 0000 0000", notes: "Loves woody scents", discountPct: 10 });
+}
+
+export async function demoGetCustomers(): Promise<Customer[]> {
+  await seedCustomers();
+  const rows = await db.demoCustomers.toArray();
+  return rows.sort((left, right) => left.name.localeCompare(right.name));
+}
+
+export async function demoCreateCustomer(input: CustomerInput): Promise<Customer> {
+  await seedCustomers();
+  const customer = { id: crypto.randomUUID(), ...input };
+  await db.demoCustomers.put(customer);
+  return customer;
+}
+
+export async function demoUpdateCustomer(customerId: string, input: CustomerInput) {
+  const updated = await db.demoCustomers.update(customerId, input);
+  if (!updated) throw new Error("Customer not found.");
+}
+
+/** Past sales keep their own copy of the customer's name, so receipts still read correctly. */
+export async function demoDeleteCustomer(customerId: string) {
+  await db.demoCustomers.delete(customerId);
+}
+
+export async function demoGetCustomerSales(): Promise<CustomerSale[]> {
+  const sales = await db.demoSales.toArray();
+  return sales.filter((sale) => sale.customerId).map((sale) => ({ customerId: sale.customerId as string, total: sale.total, discount: sale.discount ?? 0, createdAt: sale.createdAt }));
+}
+
+// ---------- Bundles ----------
+
+/** First visit: a discovery set made of the sample perfumes. */
+async function seedBundles() {
+  if ((await db.demoBundles.count()) > 0) return;
+  await seedProducts();
+  await db.demoBundles.put({ id: "bundle-discovery", name: "Discovery trio", price: 150, active: true, items: [{ productId: "amber-50", quantity: 1 }, { productId: "cedar-04", quantity: 1 }, { productId: "fig-12", quantity: 1 }] });
+}
+
+export async function demoGetBundles(): Promise<Bundle[]> {
+  await seedBundles();
+  const rows = await db.demoBundles.toArray();
+  return rows.sort((left, right) => left.name.localeCompare(right.name));
+}
+
+async function assertBundleNameFree(name: string, exceptId?: string) {
+  const rows = await db.demoBundles.toArray();
+  if (rows.some((row) => row.id !== exceptId && row.name.toLowerCase() === name.toLowerCase())) throw new Error(`A bundle named ${name} already exists.`);
+}
+
+export async function demoCreateBundle(input: BundleInput) {
+  await seedBundles();
+  await assertBundleNameFree(input.name);
+  await db.demoBundles.put({ id: crypto.randomUUID(), ...input });
+}
+
+export async function demoUpdateBundle(bundleId: string, input: BundleInput) {
+  await assertBundleNameFree(input.name, bundleId);
+  const updated = await db.demoBundles.update(bundleId, input);
+  if (!updated) throw new Error("Bundle not found.");
+}
+
+export async function demoDeleteBundle(bundleId: string) {
+  await db.demoBundles.delete(bundleId);
 }
 
 // ---------- Team ----------

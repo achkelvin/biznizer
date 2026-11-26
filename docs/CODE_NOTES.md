@@ -137,7 +137,9 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `globals.css` | every page | Colours, the page background, and the reusable "glass" classes (see below) |
 | `page.tsx` | `/` | Dashboard: four stat cards, recent sales, quick links |
 | `login/page.tsx` | `/login` | Sign in or create an account with Supabase |
-| `pos/page.tsx` | `/pos` | The till. Pick products, choose a payment method, record the sale. If offline, the sale is queued and sent later |
+| `pos/page.tsx` | `/pos` | The till. Add products (with + / − and a stock limit) or whole bundles, pick a customer (or add one with +), choose a payment method, record the sale. A member's discount comes off the total. If offline, the sale is queued and sent later |
+| `customers/page.tsx` | `/customers` | Customers with phone, notes and member discount %, plus visits, total spent and last visit worked out from sales. Search, add, edit, delete |
+| `bundles/page.tsx` | `/bundles` | Bundles: a name, a price and the products inside. Shows how much the customer saves; Hide keeps a bundle but takes it off the POS |
 | `catalog/page.tsx` | `/catalog` | Product list with Edit and Delete on each row, one form that both adds and edits (price and cost / HPP), and a Categories card (add, rename, delete). Managers see each product's HPP and margin |
 | `inventory/page.tsx` | `/inventory` | Stock levels, low-stock warning, stock adjustments and their history |
 | `sales/page.tsx` | `/sales` | Sales list with totals for today or the last 50 |
@@ -202,7 +204,9 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `catalog/types.ts` | `CatalogProduct` | The shape of a product: id, name, category, price, cost (HPP), stock, sku |
 | `catalog/repository.ts` | `refreshCatalog`, `getCachedCatalog`, `createCatalogProduct`, `updateCatalogProduct`, `deleteCatalogProduct`, `getCatalogCategories`, `createCatalogCategory`, `renameCatalogCategory`, `deleteCatalogCategory` | Everything for products and categories. `refreshCatalog` also saves a copy in the browser so the POS works offline |
 | `catalog/demo-products.ts` | `demoProducts` | Four sample perfumes |
-| `sales/repository.ts` | `toSalePayload`, `recordSale` | Turn a cart into a sale (grouping repeated products into quantities) and save it |
+| `sales/repository.ts` | `CartLine`, `cartTotals`, `toSalePayload`, `recordSale` | Cart rows, the subtotal / member discount / total sum, turning a cart into a sale (same product at the same price becomes one item with a quantity), and saving it |
+| `customers/repository.ts` | `getCustomers`, `createCustomer`, `updateCustomer`, `deleteCustomer`, `getCustomerStats` | Customers and their member discount. Stats come from the sales table, so they never drift |
+| `bundles/repository.ts` | `getBundles`, `createBundle`, `updateBundle`, `deleteBundle`, `regularPrice`, `bundleLines` | Bundles, and the maths that splits a bundle's price across its products |
 | `sales/history.ts` | `getRecentSales`, `getSaleDetail`, `getSalesInRange` | Read the latest 50 sales, one receipt, or every sale (with its items) between two dates |
 | `reports/summary.ts` | `buildSalesReport`, `buildProfitAndLoss`, `localDateKey`, `startOfLocalDay`, `addDays` | Pure maths: adds loaded sales up into totals, per day, per product and per payment method, with cost of goods and profit; `buildProfitAndLoss` then takes off expenses. No database |
 | `expenses/repository.ts` | `getExpensesInRange`, `createExpense`, `updateExpense`, `deleteExpense`, `expenseCategoryLabels` | Operating expenses, by date range |
@@ -227,6 +231,7 @@ Migrations are SQL files that run in date order to build the database.
 | `20260915000100_production_batches.sql` | Table `production_batches` |
 | `20260916000100_inventory_adjustments.sql` | Table `inventory_movements` and `adjust_inventory()`, which changes stock and logs why |
 | `20261126000100_profit_and_expenses.sql` | `products.cost`, `sale_items.unit_cost`, a new `record_sale()` that copies the product's cost into each sale line, and table `expenses` (managers and owners only) |
+| `20261126000300_customers_and_bundles.sql` | Tables `customers` and `bundles`; `sales.customer_id` and `sales.discount`; `record_sale()` replaced to take a customer and a discount (the old version is dropped so there are not two) |
 | `20261126000200_materials_and_purchasing.sql` | Tables `suppliers`, `materials`, `material_movements`; `record_material_movement()` (changes stock, updates average cost on purchases) and `complete_production_batch()` (uses materials and adds finished stock in one step) |
 
 **Row level security (RLS)** means the database itself checks who is asking. Even if someone bypassed the app, they could not read another shop's data. It is also why the real database returns nothing unless you are signed in.
@@ -318,7 +323,11 @@ Sales made before costs were tracked have no cost, so the report warns that prof
 
 **Finishing a batch.** A saved batch remembers how much oil, alcohol, bottles, labels and boxes it needs. Choosing **Finish...** on the Production page suggests a material for each line (matched by its "used as" kind) and lets you say which products the finished bottles go to. One database call (`complete_production_batch`) does it all or nothing, then the batch is locked as completed.
 
-**Still to do.** Product cost is typed in by hand; it is not yet worked out from the batch. Customers, member discounts and bundles at the POS are the next gap compared with Randu.
+**Customers and member discounts.** Choosing a customer at the POS records who bought. If they are a member (discount above 0%), that percentage comes off the whole sale. The sale stores the discount amount, and `total` is what was paid after it. Reports count revenue after discounts and show how much discount was given. Product revenue in reports shares each sale's discount across its items, so the product rows add up to the revenue total.
+
+**Bundles.** A bundle is a set price for several products. At the POS, adding a bundle adds each product with the price split in proportion to its normal price (`bundleLines`). Example: the Discovery trio is $150 for products normally $68 + $54 + $62 = $184, so each is sold at 150/184 ≈ 81.5% of its price. Stock goes down for each product and each product's profit stays right.
+
+**Still to do.** Product cost is typed in by hand; it is not yet worked out from the batch. Loyalty points or stamp cards, and promo rules like "buy 2 get 1", are not built yet.
 
 ## 11. How to do common things
 

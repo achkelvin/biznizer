@@ -46,6 +46,8 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/pos", label: ["Point of sale", "Kasir"], icon: <Icon><path d="M3 5h2l2.2 10.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2" /><circle cx="9.5" cy="19.5" r="1.2" /><circle cx="17" cy="19.5" r="1.2" /></Icon> },
       { href: "/sales", label: ["Sales", "Penjualan"], icon: <Icon><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" /><path d="M9 8h6M9 12h6" /></Icon> },
+      { href: "/customers", label: ["Customers", "Pelanggan"], roles: MANAGERS, icon: <Icon><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></Icon> },
+      { href: "/bundles", label: ["Bundles", "Paket"], roles: MANAGERS, icon: <Icon><rect height="12" rx="2" width="18" x="3" y="9" /><path d="M12 9v12M3 13h18M12 9c-1.5-3-5-4-5-1.5S10 9 12 9c2 0 5-.5 5-1.5S13.5 6 12 9z" /></Icon> },
     ],
   },
   {
