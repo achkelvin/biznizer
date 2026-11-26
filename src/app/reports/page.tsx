@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AppNav } from "@/components/top-nav";
 import { refreshCatalog } from "@/lib/catalog/repository";
 import type { CatalogProduct } from "@/lib/catalog/types";
-import { useLocale } from "@/lib/locale";
+import { text, useLocale, type Text } from "@/lib/locale";
 import { getProductionBatches, type ProductionBatch } from "@/lib/production/repository";
 import { downloadCsv } from "@/lib/reports/csv";
 import { addDays, buildSalesReport, localDateKey, startOfLocalDay } from "@/lib/reports/summary";
@@ -15,12 +15,12 @@ import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
 const LOW_STOCK_AT = 5;
 
 type Preset = "today" | "7d" | "30d" | "month" | "custom";
-const presets: Array<{ id: Preset; label: string }> = [
-  { id: "today", label: "Today" },
-  { id: "7d", label: "7 days" },
-  { id: "30d", label: "30 days" },
-  { id: "month", label: "This month" },
-  { id: "custom", label: "Custom" },
+const presets: Array<{ id: Preset; label: Text }> = [
+  { id: "today", label: text("Today", "Hari ini") },
+  { id: "7d", label: text("7 days", "7 hari") },
+  { id: "30d", label: text("30 days", "30 hari") },
+  { id: "month", label: text("This month", "Bulan ini") },
+  { id: "custom", label: text("Custom", "Pilih tanggal") },
 ];
 
 /** The first and last day (YYYY-MM-DD) a preset covers, counted back from today. */
@@ -31,11 +31,8 @@ function presetRange(preset: Exclude<Preset, "custom">, today: string) {
   return { from: `${today.slice(0, 8)}01`, to: today };
 }
 
-function formatDay(dateKey: string) {
-  return new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(startOfLocalDay(dateKey));
-}
-
 function ReportSection({ title, note, onExport, children }: { title: string; note?: string; onExport?: () => void; children: ReactNode }) {
+  const { t } = useLocale();
   return (
     <section className="surface p-5 sm:p-6">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -43,7 +40,7 @@ function ReportSection({ title, note, onExport, children }: { title: string; not
           <h3 className="text-lg font-semibold">{title}</h3>
           {note ? <p className="mt-1 text-sm text-muted">{note}</p> : null}
         </div>
-        {onExport ? <button className="secondary-btn no-print px-3 py-2 text-xs" onClick={onExport} type="button">Export CSV</button> : null}
+        {onExport ? <button className="secondary-btn no-print px-3 py-2 text-xs" onClick={onExport} type="button">{t("Export CSV", "Ekspor CSV")}</button> : null}
       </div>
       {children}
     </section>
@@ -54,7 +51,7 @@ const headClass = "border-b border-ink/10 bg-white/40 text-[11px] font-bold uppe
 const cellClass = "px-4 py-3";
 
 export default function ReportsPage() {
-  const { currency, formatMoney, convertInput } = useLocale();
+  const { currency, formatMoney, convertInput, formatDate, paymentLabel, t, tx } = useLocale();
   const [role, setRole] = useState<StoreRole | null>(null);
   const [roleLoaded, setRoleLoaded] = useState(false);
   // Today's date is read after the page appears, so the server and browser never disagree about it.
@@ -64,9 +61,13 @@ export default function ReportsPage() {
   const [sales, setSales] = useState<SaleDetail[]>([]);
   const [products, setProducts] = useState<CatalogProduct[]>([]);
   const [batches, setBatches] = useState<ProductionBatch[]>([]);
-  const [status, setStatus] = useState("Loading report...");
+  const [status, setStatus] = useState<Text>(text("Loading report...", "Memuat laporan..."));
 
   const canView = role === "owner" || role === "manager";
+  const formatDay = (dateKey: string) => formatDate(startOfLocalDay(dateKey), { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  // Stock states are kept as English keys; these give the words shown on screen and in exports.
+  const stateLabel = (state: string) => (state === "Out of stock" ? t("Out of stock", "Stok habis") : state === "Low" ? t("Low", "Menipis") : t("Healthy", "Aman"));
+  const batchStatusLabel = (status: string) => (status === "planned" ? t("Planned", "Direncanakan") : status === "completed" ? t("Completed", "Selesai") : t("Cancelled", "Dibatalkan"));
 
   const range = useMemo(() => {
     if (!today) return null;
@@ -89,7 +90,7 @@ export default function ReportsPage() {
     if (!range || !canView) return;
     let active = true;
     const task = window.setTimeout(() => {
-      setStatus("Loading report...");
+      setStatus(text("Loading report...", "Memuat laporan..."));
       // The range ends at midnight after the last day, so that whole day is included.
       Promise.all([getSalesInRange(startOfLocalDay(range.from), startOfLocalDay(addDays(range.to, 1))), refreshCatalog(), getProductionBatches()])
         .then(([saleRows, catalog, batchRows]) => {
@@ -97,9 +98,9 @@ export default function ReportsPage() {
           setSales(saleRows);
           setProducts(catalog);
           setBatches(batchRows);
-          setStatus(`${saleRows.length} sales in this period`);
+          setStatus(text(`${saleRows.length} sales in this period`, `${saleRows.length} penjualan pada periode ini`));
         })
-        .catch((error: unknown) => { if (active) setStatus(error instanceof Error ? error.message : "Could not load the report."); });
+        .catch((error: unknown) => { if (active) setStatus(error instanceof Error ? text(error.message) : text("Could not load the report.", "Gagal memuat laporan.")); });
     }, 0);
     return () => { active = false; window.clearTimeout(task); };
   }, [canView, range]);
@@ -124,9 +125,9 @@ export default function ReportsPage() {
   if (!canView) {
     return (
       <main className="min-h-full min-w-0 flex-1 text-ink">
-        <AppNav title="Reports" />
+        <AppNav title={t("Reports", "Laporan")} />
         <div className="mx-auto max-w-2xl p-6 sm:p-10">
-          {roleLoaded ? <p className="rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-brand-strong">Reports are restricted to managers and owners.</p> : <p className="text-sm text-muted">Loading...</p>}
+          {roleLoaded ? <p className="rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-brand-strong">{t("Reports are restricted to managers and owners.", "Laporan hanya untuk manajer dan pemilik.")}</p> : <p className="text-sm text-muted">{t("Loading...", "Memuat...")}</p>}
         </div>
       </main>
     );
@@ -134,29 +135,29 @@ export default function ReportsPage() {
 
   return (
     <main className="min-h-full min-w-0 flex-1 text-ink">
-      <AppNav title="Reports" subtitle="Sales, products, stock and production for a period" right={<button className="secondary-btn px-3 py-2 text-xs" onClick={() => window.print()} type="button">Print</button>} />
+      <AppNav title={t("Reports", "Laporan")} subtitle={t("Sales, products, stock and production for a period", "Penjualan, produk, stok, dan produksi untuk satu periode")} right={<button className="secondary-btn px-3 py-2 text-xs" onClick={() => window.print()} type="button">{t("Print", "Cetak")}</button>} />
 
       <div className="mx-auto max-w-7xl space-y-6 p-5 sm:p-8 lg:p-10">
         <div className="print-only">
-          <h1 className="text-2xl font-semibold">Biznizer report</h1>
-          <p className="mt-1 text-sm">{range ? `${formatDay(range.from)} to ${formatDay(range.to)}` : ""} · amounts in {currency}</p>
+          <h1 className="text-2xl font-semibold">{t("Biznizer report", "Laporan Biznizer")}</h1>
+          <p className="mt-1 text-sm">{range ? `${formatDay(range.from)} ${t("to", "s.d.")} ${formatDay(range.to)}` : ""} · {t("amounts in", "nilai dalam")} {currency}</p>
         </div>
 
         <div className="no-print flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="text-sm text-muted">Main store</p>
-            <h2 className="mt-1 text-3xl font-semibold tracking-tight">{range ? (range.from === range.to ? formatDay(range.from) : `${formatDay(range.from)} to ${formatDay(range.to)}`) : "Choose a period"}</h2>
-            <p aria-live="polite" className="mt-2 text-sm text-muted">{range ? status : "Pick a start date that is on or before the end date."}</p>
+            <p className="text-sm text-muted">{t("Main store", "Toko utama")}</p>
+            <h2 className="mt-1 text-3xl font-semibold tracking-tight">{range ? (range.from === range.to ? formatDay(range.from) : `${formatDay(range.from)} ${t("to", "s.d.")} ${formatDay(range.to)}`) : t("Choose a period", "Pilih periode")}</h2>
+            <p aria-live="polite" className="mt-2 text-sm text-muted">{range ? tx(status) : t("Pick a start date that is on or before the end date.", "Pilih tanggal mulai yang sama atau sebelum tanggal akhir.")}</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <div aria-label="Report period" className="segmented flex flex-wrap text-sm" role="group">
-              {presets.map((option) => <button aria-pressed={preset === option.id} className="px-3 py-2" key={option.id} onClick={() => setPreset(option.id)} type="button">{option.label}</button>)}
+            <div aria-label={t("Report period", "Periode laporan")} className="segmented flex flex-wrap text-sm" role="group">
+              {presets.map((option) => <button aria-pressed={preset === option.id} className="px-3 py-2" key={option.id} onClick={() => setPreset(option.id)} type="button">{tx(option.label)}</button>)}
             </div>
             {preset === "custom" ? (
               <div className="flex items-center gap-2 text-sm">
-                <input aria-label="From date" className="field px-2 py-2 outline-none" max={custom.to || undefined} type="date" value={custom.from} onChange={(event) => setCustom({ ...custom, from: event.target.value })} />
-                <span className="text-muted">to</span>
-                <input aria-label="To date" className="field px-2 py-2 outline-none" max={today ?? undefined} min={custom.from || undefined} type="date" value={custom.to} onChange={(event) => setCustom({ ...custom, to: event.target.value })} />
+                <input aria-label={t("From date", "Dari tanggal")} className="field px-2 py-2 outline-none" max={custom.to || undefined} type="date" value={custom.from} onChange={(event) => setCustom({ ...custom, from: event.target.value })} />
+                <span className="text-muted">{t("to", "s.d.")}</span>
+                <input aria-label={t("To date", "Sampai tanggal")} className="field px-2 py-2 outline-none" max={today ?? undefined} min={custom.from || undefined} type="date" value={custom.to} onChange={(event) => setCustom({ ...custom, to: event.target.value })} />
               </div>
             ) : null}
           </div>
@@ -164,12 +165,12 @@ export default function ReportsPage() {
 
         {report && range ? (
           <>
-            <section aria-label="Summary" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <section aria-label={t("Summary", "Ringkasan")} className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
               {[
-                { label: "Revenue", value: formatMoney(report.revenue), note: `${report.transactions} transactions` },
-                { label: "Units sold", value: String(report.units), note: `${report.byProduct.length} different products` },
-                { label: "Average ticket", value: formatMoney(report.averageTicket), note: "Per transaction" },
-                { label: "Production spend", value: formatMoney(production.cost), note: `${production.rows.length} batches, ${production.units} units` },
+                { label: t("Revenue", "Pendapatan"), value: formatMoney(report.revenue), note: t(`${report.transactions} transactions`, `${report.transactions} transaksi`) },
+                { label: t("Units sold", "Unit terjual"), value: String(report.units), note: t(`${report.byProduct.length} different products`, `${report.byProduct.length} produk berbeda`) },
+                { label: t("Average ticket", "Rata-rata transaksi"), value: formatMoney(report.averageTicket), note: t("Per transaction", "Per transaksi") },
+                { label: t("Production spend", "Biaya produksi"), value: formatMoney(production.cost), note: t(`${production.rows.length} batches, ${production.units} units`, `${production.rows.length} batch, ${production.units} unit`) },
               ].map((card) => (
                 <div className="surface p-5" key={card.label}>
                   <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-subtle">{card.label}</p>
@@ -181,15 +182,15 @@ export default function ReportsPage() {
 
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,0.6fr)]">
               <ReportSection
-                note="Ranked by revenue. Share is each product's part of total revenue."
-                title="Sales by product"
-                onExport={() => downloadCsv(fileName("sales-by-product"), ["Product", "Units sold", `Revenue (${currency})`, "Share of revenue (%)"], report.byProduct.map((row) => [row.productName, row.units, money(row.revenue), Number(row.share.toFixed(1))]))}
+                note={t("Ranked by revenue. Share is each product's part of total revenue.", "Diurutkan menurut pendapatan. Porsi adalah bagian tiap produk dari total pendapatan.")}
+                title={t("Sales by product", "Penjualan per produk")}
+                onExport={() => downloadCsv(fileName("sales-by-product"), [t("Product", "Produk"), t("Units sold", "Unit terjual"), `${t("Revenue", "Pendapatan")} (${currency})`, t("Share of revenue (%)", "Porsi pendapatan (%)")], report.byProduct.map((row) => [row.productName, row.units, money(row.revenue), Number(row.share.toFixed(1))]))}
               >
                 <div className="inset-panel overflow-x-auto">
                   <table className="w-full min-w-[420px] border-collapse text-sm">
-                    <thead><tr className={headClass}><th className={`${cellClass} text-left`}>Product</th><th className={`${cellClass} text-right`}>Units</th><th className={`${cellClass} text-right`}>Revenue</th><th className={`${cellClass} text-right`}>Share</th></tr></thead>
+                    <thead><tr className={headClass}><th className={`${cellClass} text-left`}>{t("Product", "Produk")}</th><th className={`${cellClass} text-right`}>{t("Units", "Unit")}</th><th className={`${cellClass} text-right`}>{t("Revenue", "Pendapatan")}</th><th className={`${cellClass} text-right`}>{t("Share", "Porsi")}</th></tr></thead>
                     <tbody>
-                      {report.byProduct.length === 0 ? <tr><td className="p-6 text-muted" colSpan={4}>No products sold in this period.</td></tr> : report.byProduct.map((row) => (
+                      {report.byProduct.length === 0 ? <tr><td className="p-6 text-muted" colSpan={4}>{t("No products sold in this period.", "Tidak ada produk terjual pada periode ini.")}</td></tr> : report.byProduct.map((row) => (
                         <tr className="border-b border-ink/10 last:border-0" key={row.productId}>
                           <td className={`${cellClass} font-medium`}>{row.productName}</td>
                           <td className={`${cellClass} text-right`}>{row.units}</td>
@@ -203,15 +204,15 @@ export default function ReportsPage() {
               </ReportSection>
 
               <ReportSection
-                note="How customers paid."
-                title="Payment methods"
-                onExport={() => downloadCsv(fileName("payment-methods"), ["Method", "Transactions", `Revenue (${currency})`, "Share of revenue (%)"], report.byPayment.map((row) => [row.method, row.transactions, money(row.revenue), Number(row.share.toFixed(1))]))}
+                note={t("How customers paid.", "Cara pelanggan membayar.")}
+                title={t("Payment methods", "Metode pembayaran")}
+                onExport={() => downloadCsv(fileName("payment-methods"), [t("Method", "Metode"), t("Transactions", "Transaksi"), `${t("Revenue", "Pendapatan")} (${currency})`, t("Share of revenue (%)", "Porsi pendapatan (%)")], report.byPayment.map((row) => [paymentLabel(row.method), row.transactions, money(row.revenue), Number(row.share.toFixed(1))]))}
               >
-                {report.byPayment.length === 0 ? <p className="text-sm text-muted">No payments in this period.</p> : (
+                {report.byPayment.length === 0 ? <p className="text-sm text-muted">{t("No payments in this period.", "Tidak ada pembayaran pada periode ini.")}</p> : (
                   <div className="space-y-4">
                     {report.byPayment.map((row) => (
                       <div key={row.method}>
-                        <div className="mb-1.5 flex justify-between gap-3 text-sm"><span className="capitalize">{row.method} <span className="text-muted">· {row.transactions}</span></span><strong>{formatMoney(row.revenue)}</strong></div>
+                        <div className="mb-1.5 flex justify-between gap-3 text-sm"><span>{paymentLabel(row.method)} <span className="text-muted">· {row.transactions}</span></span><strong>{formatMoney(row.revenue)}</strong></div>
                         <div className="h-2 overflow-hidden rounded-full bg-ink/10"><div className="h-2 rounded-full bg-ink" style={{ width: `${row.share}%` }} /></div>
                       </div>
                     ))}
@@ -221,13 +222,13 @@ export default function ReportsPage() {
             </div>
 
             <ReportSection
-              note="One row per day, including days with no sales."
-              title="Sales by day"
-              onExport={() => downloadCsv(fileName("sales-by-day"), ["Date", "Transactions", "Units sold", `Revenue (${currency})`], report.byDay.map((row) => [row.date, row.transactions, row.units, money(row.revenue)]))}
+              note={t("One row per day, including days with no sales.", "Satu baris per hari, termasuk hari tanpa penjualan.")}
+              title={t("Sales by day", "Penjualan per hari")}
+              onExport={() => downloadCsv(fileName("sales-by-day"), [t("Date", "Tanggal"), t("Transactions", "Transaksi"), t("Units sold", "Unit terjual"), `${t("Revenue", "Pendapatan")} (${currency})`], report.byDay.map((row) => [row.date, row.transactions, row.units, money(row.revenue)]))}
             >
               <div className="inset-panel overflow-x-auto">
                 <table className="w-full min-w-[420px] border-collapse text-sm">
-                  <thead><tr className={headClass}><th className={`${cellClass} text-left`}>Date</th><th className={`${cellClass} text-right`}>Transactions</th><th className={`${cellClass} text-right`}>Units</th><th className={`${cellClass} text-right`}>Revenue</th></tr></thead>
+                  <thead><tr className={headClass}><th className={`${cellClass} text-left`}>{t("Date", "Tanggal")}</th><th className={`${cellClass} text-right`}>{t("Transactions", "Transaksi")}</th><th className={`${cellClass} text-right`}>{t("Units", "Unit")}</th><th className={`${cellClass} text-right`}>{t("Revenue", "Pendapatan")}</th></tr></thead>
                   <tbody>
                     {report.byDay.map((row) => (
                       <tr className={`border-b border-ink/10 ${row.transactions === 0 ? "text-subtle" : ""}`} key={row.date}>
@@ -244,22 +245,22 @@ export default function ReportsPage() {
             </ReportSection>
 
             <ReportSection
-              note={`Stock as it is right now, not for the period. Value is stock x selling price. ${stock.low} product(s) low or out of stock.`}
-              title="Stock on hand"
-              onExport={() => downloadCsv(`biznizer-stock-${today}.csv`, ["Product", "SKU", "Category", "Stock", `Price (${currency})`, `Retail value (${currency})`, "Status"], stock.rows.map((row) => [row.name, row.sku, row.category, row.stock, money(row.price), money(row.value), row.state]))}
+              note={t(`Stock as it is right now, not for the period. Value is stock x selling price. ${stock.low} product(s) low or out of stock.`, `Stok saat ini, bukan untuk periode. Nilai = stok x harga jual. ${stock.low} produk menipis atau habis.`)}
+              title={t("Stock on hand", "Stok tersedia")}
+              onExport={() => downloadCsv(`biznizer-stock-${today}.csv`, [t("Product", "Produk"), "SKU", t("Category", "Kategori"), t("Stock", "Stok"), `${t("Price", "Harga")} (${currency})`, `${t("Retail value", "Nilai jual")} (${currency})`, "Status"], stock.rows.map((row) => [row.name, row.sku, row.category === "Uncategorized" ? t("Uncategorized", "Tanpa kategori") : row.category, row.stock, money(row.price), money(row.value), stateLabel(row.state)]))}
             >
               <div className="inset-panel overflow-x-auto">
                 <table className="w-full min-w-[560px] border-collapse text-sm">
-                  <thead><tr className={headClass}><th className={`${cellClass} text-left`}>Product</th><th className={`${cellClass} text-left`}>SKU</th><th className={`${cellClass} text-right`}>Stock</th><th className={`${cellClass} text-right`}>Price</th><th className={`${cellClass} text-right`}>Retail value</th><th className={`${cellClass} text-right`}>Status</th></tr></thead>
+                  <thead><tr className={headClass}><th className={`${cellClass} text-left`}>{t("Product", "Produk")}</th><th className={`${cellClass} text-left`}>SKU</th><th className={`${cellClass} text-right`}>{t("Stock", "Stok")}</th><th className={`${cellClass} text-right`}>{t("Price", "Harga")}</th><th className={`${cellClass} text-right`}>{t("Retail value", "Nilai jual")}</th><th className={`${cellClass} text-right`}>Status</th></tr></thead>
                   <tbody>
-                    {stock.rows.length === 0 ? <tr><td className="p-6 text-muted" colSpan={6}>No products in the catalog.</td></tr> : stock.rows.map((row) => (
+                    {stock.rows.length === 0 ? <tr><td className="p-6 text-muted" colSpan={6}>{t("No products in the catalog.", "Belum ada produk di katalog.")}</td></tr> : stock.rows.map((row) => (
                       <tr className="border-b border-ink/10" key={row.id}>
-                        <td className={`${cellClass} font-medium`}>{row.name}<span className="block text-xs font-normal text-muted">{row.category}</span></td>
+                        <td className={`${cellClass} font-medium`}>{row.name}<span className="block text-xs font-normal text-muted">{row.category === "Uncategorized" ? t("Uncategorized", "Tanpa kategori") : row.category}</span></td>
                         <td className={`${cellClass} text-muted`}>{row.sku}</td>
                         <td className={`${cellClass} text-right`}>{row.stock}</td>
                         <td className={`${cellClass} text-right`}>{formatMoney(row.price)}</td>
                         <td className={`${cellClass} text-right font-semibold`}>{formatMoney(row.value)}</td>
-                        <td className={`${cellClass} text-right font-semibold ${row.state === "Healthy" ? "text-success" : "text-brand-strong"}`}>{row.state}</td>
+                        <td className={`${cellClass} text-right font-semibold ${row.state === "Healthy" ? "text-success" : "text-brand-strong"}`}>{stateLabel(row.state)}</td>
                       </tr>
                     ))}
                     <tr className="bg-white/50 font-semibold"><td className={cellClass} colSpan={2}>Total</td><td className={`${cellClass} text-right`}>{stock.units}</td><td className={cellClass} /><td className={`${cellClass} text-right`}>{formatMoney(stock.value)}</td><td className={cellClass} /></tr>
@@ -269,19 +270,19 @@ export default function ReportsPage() {
             </ReportSection>
 
             <ReportSection
-              note="Batches saved in this period, leaving out cancelled ones."
-              title="Production"
-              onExport={() => downloadCsv(fileName("production"), ["Batch", "Date", "Status", "Units", `Cost (${currency})`], production.rows.map((batch) => [batch.name, localDateKey(batch.createdAt), batch.status, batch.totalUnits, money(batch.totalCost)]))}
+              note={t("Batches saved in this period, leaving out cancelled ones.", "Batch yang disimpan pada periode ini, tanpa yang dibatalkan.")}
+              title={t("Production", "Produksi")}
+              onExport={() => downloadCsv(fileName("production"), ["Batch", t("Date", "Tanggal"), "Status", t("Units", "Unit"), `${t("Cost", "Biaya")} (${currency})`], production.rows.map((batch) => [batch.name, localDateKey(batch.createdAt), batchStatusLabel(batch.status), batch.totalUnits, money(batch.totalCost)]))}
             >
               <div className="inset-panel overflow-x-auto">
                 <table className="w-full min-w-[480px] border-collapse text-sm">
-                  <thead><tr className={headClass}><th className={`${cellClass} text-left`}>Batch</th><th className={`${cellClass} text-left`}>Date</th><th className={`${cellClass} text-left`}>Status</th><th className={`${cellClass} text-right`}>Units</th><th className={`${cellClass} text-right`}>Cost</th></tr></thead>
+                  <thead><tr className={headClass}><th className={`${cellClass} text-left`}>Batch</th><th className={`${cellClass} text-left`}>{t("Date", "Tanggal")}</th><th className={`${cellClass} text-left`}>Status</th><th className={`${cellClass} text-right`}>{t("Units", "Unit")}</th><th className={`${cellClass} text-right`}>{t("Cost", "Biaya")}</th></tr></thead>
                   <tbody>
-                    {production.rows.length === 0 ? <tr><td className="p-6 text-muted" colSpan={5}>No production batches in this period.</td></tr> : production.rows.map((batch) => (
+                    {production.rows.length === 0 ? <tr><td className="p-6 text-muted" colSpan={5}>{t("No production batches in this period.", "Tidak ada batch produksi pada periode ini.")}</td></tr> : production.rows.map((batch) => (
                       <tr className="border-b border-ink/10 last:border-0" key={batch.id}>
                         <td className={`${cellClass} font-medium`}>{batch.name}</td>
                         <td className={cellClass}>{formatDay(localDateKey(batch.createdAt))}</td>
-                        <td className={`${cellClass} capitalize`}>{batch.status}</td>
+                        <td className={`${cellClass} `}>{batchStatusLabel(batch.status)}</td>
                         <td className={`${cellClass} text-right`}>{batch.totalUnits}</td>
                         <td className={`${cellClass} text-right font-semibold`}>{formatMoney(batch.totalCost)}</td>
                       </tr>

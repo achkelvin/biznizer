@@ -73,7 +73,7 @@ function isCurrent(pathname: string, href: string) {
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { language } = useLocale();
+  const { language, roleLabel } = useLocale();
   const demoMode = isAuthDisabled();
   const [role, setRole] = useState<StoreRole | null>(demoMode ? "owner" : null);
   const [signedIn, setSignedIn] = useState(false);
@@ -135,7 +135,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-ink text-sm font-bold text-on-dark shadow-[0_6px_14px_rgba(30,42,35,0.25)]">B</span>
           <div>
             <p className="text-[15px] font-semibold leading-tight text-ink">Biznizer</p>
-            <p className="text-xs text-muted">{role ? <span className="capitalize">{role}</span> : language === "id" ? "Ruang kerja toko" : "Store workspace"}</p>
+            <p className="text-xs text-muted">{role ? <span>{roleLabel(role)}</span> : language === "id" ? "Ruang kerja toko" : "Store workspace"}</p>
           </div>
         </div>
 

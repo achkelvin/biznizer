@@ -5,6 +5,17 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 export type Language = "en" | "id";
 export type Currency = "USD" | "IDR";
 
+/**
+ * Text in both languages. Use it for anything kept in state (status lines, errors), so it
+ * shows in the language picked now, not the one active when the message was created.
+ * For text written straight into the page, `t("English", "Indonesia")` is enough.
+ */
+export type Text = { en: string; id: string };
+export const text = (en: string, id: string = en): Text => ({ en, id });
+
+const paymentLabels: Record<string, Text> = { cash: text("Cash", "Tunai"), card: text("Card", "Kartu"), other: text("Other", "Lainnya") };
+const roleLabels: Record<string, Text> = { owner: text("Owner", "Pemilik"), manager: text("Manager", "Manajer"), staff: text("Staff", "Staf") };
+
 type LocaleContextValue = {
   language: Language;
   currency: Currency;
@@ -15,6 +26,15 @@ type LocaleContextValue = {
   formatMoney: (usdValue: number) => string;
   convertInput: (value: number) => number;
   parseInput: (value: string) => number;
+  /** Picks the English or Indonesian version for the current language. */
+  t: (en: string, id: string) => string;
+  /** Shows a stored `Text` in the current language. */
+  tx: (value: Text) => string;
+  /** The Intl locale for numbers and dates: en-US or id-ID. */
+  locale: "en-US" | "id-ID";
+  formatDate: (value: string | Date, options?: Intl.DateTimeFormatOptions) => string;
+  paymentLabel: (method: string) => string;
+  roleLabel: (role: string) => string;
 };
 
 const fallbackRate = 16500;
@@ -75,14 +95,23 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     window.localStorage.setItem("biznizer-currency", currency);
   }, [currency, restored]);
 
-  const value = useMemo<LocaleContextValue>(() => ({
+  const value = useMemo<LocaleContextValue>(() => {
+    const locale = language === "id" ? "id-ID" : "en-US";
+    const tx = (value: Text) => (language === "id" ? value.id : value.en);
+    return {
     language,
+    locale,
+    t: (en, id) => (language === "id" ? id : en),
+    tx,
+    formatDate: (value, options = { dateStyle: "medium", timeStyle: "short" }) => new Intl.DateTimeFormat(locale, options).format(typeof value === "string" ? new Date(value) : value),
+    paymentLabel: (method) => (paymentLabels[method] ? tx(paymentLabels[method]) : method),
+    roleLabel: (role) => (roleLabels[role] ? tx(roleLabels[role]) : role),
     currency,
     rate,
     rateStatus,
     setLanguage,
     setCurrency,
-    formatMoney: (usdValue) => new Intl.NumberFormat(language === "id" ? "id-ID" : "en-US", {
+    formatMoney: (usdValue) => new Intl.NumberFormat(locale, {
       style: "currency",
       currency,
       maximumFractionDigits: currency === "IDR" ? 0 : 2,
@@ -92,7 +121,8 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
       const parsed = Number(value) || 0;
       return currency === "IDR" ? parsed / rate : parsed;
     },
-  }), [currency, language, rate, rateStatus]);
+    };
+  }, [currency, language, rate, rateStatus]);
 
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 }

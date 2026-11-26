@@ -3,18 +3,29 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { AppNav } from "@/components/top-nav";
+import { text, useLocale, type Text } from "@/lib/locale";
 import { refreshCatalog } from "@/lib/catalog/repository";
 import { adjustInventory, getInventoryMovements, type InventoryMovement } from "@/lib/inventory/repository";
 import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
 
 const emptyForm = { productId: "", quantityDelta: "", reason: "manual_adjustment", reference: "" };
 
+// What each adjustment reason is called on screen. The stored value stays the key.
+const reasonLabels: Record<string, Text> = {
+  manual_adjustment: text("Manual adjustment", "Penyesuaian manual"),
+  production_receipt: text("Production receipt", "Hasil produksi"),
+  damaged_goods: text("Damaged goods", "Barang rusak"),
+  return_to_stock: text("Return to stock", "Kembali ke stok"),
+  stock_take: text("Stock take", "Stok opname"),
+};
+
 export default function InventoryPage() {
+  const { formatDate, t, tx } = useLocale();
   const [role, setRole] = useState<StoreRole | null>(null);
   const [products, setProducts] = useState<Array<{ id: string; name: string; stock: number }>>([]);
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
   const [form, setForm] = useState(emptyForm);
-  const [status, setStatus] = useState("Loading inventory...");
+  const [status, setStatus] = useState<Text>(text("Loading inventory...", "Memuat stok..."));
 
   const lowStock = useMemo(() => products.filter((product) => product.stock <= 5), [products]);
 
@@ -28,9 +39,9 @@ export default function InventoryPage() {
       setRole(currentRole);
       setProducts(catalog.map((product) => ({ id: product.id, name: product.name, stock: product.stock })));
       setMovements(movementRows);
-      setStatus(currentRole ? `Inventory synced for ${catalog.length} products` : "Could not resolve your role.");
+      setStatus(currentRole ? text(`Inventory synced for ${catalog.length} products`, `Stok tersinkron untuk ${catalog.length} produk`) : text("Could not resolve your role.", "Peran Anda tidak dapat ditentukan."));
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Could not load inventory.");
+      setStatus(error instanceof Error ? text(error.message) : text("Could not load inventory.", "Gagal memuat stok."));
     }
   }
 
@@ -40,48 +51,48 @@ export default function InventoryPage() {
     event.preventDefault();
     if (!form.productId || !form.quantityDelta) return;
     try {
-      setStatus("Updating inventory...");
+      setStatus(text("Updating inventory...", "Memperbarui stok..."));
       await adjustInventory(form.productId, Number(form.quantityDelta), form.reason, form.reference.trim() || undefined);
       setForm(emptyForm);
       await loadInventory();
-      setStatus("Inventory updated.");
+      setStatus(text("Inventory updated.", "Stok diperbarui."));
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Could not update inventory.");
+      setStatus(error instanceof Error ? text(error.message) : text("Could not update inventory.", "Gagal memperbarui stok."));
     }
   }
 
 
   if (role !== "owner" && role !== "manager") {
-    return <main className="min-h-full min-w-0 flex-1 text-ink"><AppNav title="Inventory" /><div className="mx-auto max-w-2xl p-6 sm:p-10"><p className="rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-brand-strong">This inventory workspace is restricted to managers and owners.</p></div></main>;
+    return <main className="min-h-full min-w-0 flex-1 text-ink"><AppNav title={t("Inventory", "Stok")} /><div className="mx-auto max-w-2xl p-6 sm:p-10"><p className="rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-brand-strong">{t("This inventory workspace is restricted to managers and owners.", "Halaman stok hanya untuk manajer dan pemilik.")}</p></div></main>;
   }
 
   return (
     <main className="min-h-full min-w-0 flex-1 text-ink">
-      <AppNav title="Inventory" subtitle="Stock levels and adjustments" />
+      <AppNav title={t("Inventory", "Stok")} subtitle={t("Stock levels and adjustments", "Jumlah stok dan penyesuaian")} />
 
       <div className="mx-auto grid grid-cols-1 max-w-7xl gap-6 p-6 sm:p-10 xl:grid-cols-[minmax(0,1fr)_360px]">
         <section className="surface p-5 sm:p-6">
           <div className="mb-5 flex items-end justify-between gap-4">
             <div>
-              <p className="text-sm text-muted">Current stock</p>
-              <h2 className="mt-1 text-3xl font-semibold tracking-tight text-ink">Inventory overview</h2>
+              <p className="text-sm text-muted">{t("Current stock", "Stok saat ini")}</p>
+              <h2 className="mt-1 text-3xl font-semibold tracking-tight text-ink">{t("Inventory overview", "Ringkasan stok")}</h2>
             </div>
-            <span className="rounded-full bg-brand-soft px-2.5 py-1 text-xs font-medium text-brand-strong">{status}</span>
+            <span className="rounded-full bg-brand-soft px-2.5 py-1 text-xs font-medium text-brand-strong">{tx(status)}</span>
           </div>
 
           <div className="mb-5 inset-panel p-4 text-sm text-muted">
-            Low stock alert: <span className="font-semibold text-brand-strong">{lowStock.length} product(s)</span> at 5 or below.
+            {t("Low stock alert:", "Peringatan stok menipis:")} <span className="font-semibold text-brand-strong">{lowStock.length} {t("product(s)", "produk")}</span> {t("at 5 or below.", "dengan stok 5 atau kurang.")}
           </div>
 
           <div className="overflow-hidden inset-panel">
             <div className="grid grid-cols-[1fr_100px_120px] border-b border-ink/10 bg-white/40 px-5 py-3 text-[11px] font-bold uppercase tracking-[0.18em] text-muted">
-              <span>Product</span>
-              <span>Stock</span>
+              <span>{t("Product", "Produk")}</span>
+              <span>{t("Stock", "Stok")}</span>
               <span className="text-right">Status</span>
             </div>
 
             {products.length === 0 ? (
-              <p className="p-8 text-sm text-muted">No products in inventory yet.</p>
+              <p className="p-8 text-sm text-muted">{t("No products in inventory yet.", "Belum ada produk di stok.")}</p>
             ) : (
               products.map((product) => (
                 <div className="grid grid-cols-[1fr_100px_120px] items-center border-b border-ink/10 px-5 py-4 last:border-0" key={product.id}>
@@ -90,7 +101,7 @@ export default function InventoryPage() {
                   </div>
                   <span className="text-sm text-muted">{product.stock}</span>
                   <span className={`text-right text-sm font-semibold ${product.stock <= 5 ? "text-brand-strong" : "text-success"}`}>
-                    {product.stock <= 5 ? "Low" : "Healthy"}
+                    {product.stock <= 5 ? t("Low", "Menipis") : t("Healthy", "Aman")}
                   </span>
                 </div>
               ))
@@ -98,22 +109,22 @@ export default function InventoryPage() {
           </div>
 
           <div className="mt-8 inset-panel p-5 sm:p-6">
-            <h3 className="text-xl font-semibold text-ink">Recent inventory movements</h3>
+            <h3 className="text-xl font-semibold text-ink">{t("Recent inventory movements", "Pergerakan stok terbaru")}</h3>
             <div className="mt-4 space-y-3">
               {movements.length === 0 ? (
-                <p className="text-sm text-muted">No adjustments recorded yet.</p>
+                <p className="text-sm text-muted">{t("No adjustments recorded yet.", "Belum ada penyesuaian tercatat.")}</p>
               ) : (
                 movements.map((movement) => (
                   <div className="flex items-center justify-between gap-4 border-b border-ink/10 pb-3 last:border-0" key={movement.id}>
                     <div>
                       <p className="font-semibold text-ink">{movement.productName}</p>
-                      <p className="text-xs text-muted">{movement.reason}{movement.reference ? ` · ${movement.reference}` : ""}</p>
+                      <p className="text-xs text-muted">{reasonLabels[movement.reason] ? tx(reasonLabels[movement.reason]) : movement.reason}{movement.reference ? ` · ${movement.reference}` : ""}</p>
                     </div>
                     <div className="text-right">
                       <p className={`font-semibold ${movement.quantityDelta > 0 ? "text-success" : "text-brand-strong"}`}>
                         {movement.quantityDelta > 0 ? "+" : ""}{movement.quantityDelta}
                       </p>
-                      <p className="text-xs text-muted">{new Date(movement.createdAt).toLocaleString()}</p>
+                      <p className="text-xs text-muted">{formatDate(movement.createdAt)}</p>
                     </div>
                   </div>
                 ))
@@ -123,40 +134,36 @@ export default function InventoryPage() {
         </section>
 
         <aside className="surface h-fit p-5 sm:p-6 xl:sticky xl:top-24">
-          <h2 className="text-xl font-semibold text-ink">Adjust stock</h2>
-          <p className="mt-2 text-sm leading-6 text-muted">Use this for production receipts, returns, damage write-offs, and manual reconciliations.</p>
+          <h2 className="text-xl font-semibold text-ink">{t("Adjust stock", "Sesuaikan stok")}</h2>
+          <p className="mt-2 text-sm leading-6 text-muted">{t("Use this for production receipts, returns, damage write-offs, and manual reconciliations.", "Gunakan untuk hasil produksi, retur, barang rusak, dan penyesuaian manual.")}</p>
 
           <form className="mt-6 space-y-4" onSubmit={(event) => void handleAdjust(event)}>
             <label className="block text-sm font-semibold text-ink">
-              Product
+              {t("Product", "Produk")}
               <select className="input-field" value={form.productId} onChange={(event) => setForm({ ...form, productId: event.target.value })}>
-                <option value="">Select product</option>
+                <option value="">{t("Select product", "Pilih produk")}</option>
                 {products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
               </select>
             </label>
 
             <label className="block text-sm font-semibold text-ink">
-              Quantity change
-              <input className="input-field" placeholder="e.g. 25 or -5" type="number" value={form.quantityDelta} onChange={(event) => setForm({ ...form, quantityDelta: event.target.value })} />
+              {t("Quantity change", "Perubahan jumlah")}
+              <input className="input-field" placeholder={t("e.g. 25 or -5", "mis. 25 atau -5")} type="number" value={form.quantityDelta} onChange={(event) => setForm({ ...form, quantityDelta: event.target.value })} />
             </label>
 
             <label className="block text-sm font-semibold text-ink">
-              Reason
+              {t("Reason", "Alasan")}
               <select className="input-field" value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })}>
-                <option value="manual_adjustment">Manual adjustment</option>
-                <option value="production_receipt">Production receipt</option>
-                <option value="damaged_goods">Damaged goods</option>
-                <option value="return_to_stock">Return to stock</option>
-                <option value="stock_take">Stock take</option>
+                {Object.entries(reasonLabels).map(([value, label]) => <option key={value} value={value}>{tx(label)}</option>)}
               </select>
             </label>
 
             <label className="block text-sm font-semibold text-ink">
-              Reference
+              {t("Reference", "Referensi")}
               <textarea className="input-field min-h-24 resize-none" value={form.reference} onChange={(event) => setForm({ ...form, reference: event.target.value })} />
             </label>
 
-            <button className="primary-btn mt-2 w-full py-4" type="submit">Apply adjustment</button>
+            <button className="primary-btn mt-2 w-full py-4" type="submit">{t("Apply adjustment", "Terapkan penyesuaian")}</button>
           </form>
         </aside>
       </div>

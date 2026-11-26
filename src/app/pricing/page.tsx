@@ -40,7 +40,8 @@ function PricingInput({ label, hint, value, suffix, step = "1", onChange }: { la
 }
 
 export default function PricingPage() {
-  const { language, currency, rate, formatMoney, convertInput, parseInput } = useLocale();
+  const { t, locale, currency, rate, formatMoney, convertInput, parseInput } = useLocale();
+  const percent = (value: number) => `${value.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
   const [moneyEdits, setMoneyEdits] = useState<Partial<Record<MoneyKey, number>>>({});
   const [numbers, setNumbers] = useState(NUMBER_DEFAULTS);
   const inputs = useMemo<Inputs>(() => {
@@ -50,7 +51,6 @@ export default function PricingPage() {
   const [extras, setExtras] = useState<ExtraCost[]>([{ label: "", amount: 0 }]);
   const [items, setItems] = useState<BundleItem[]>([{ name: "Dawn 10ml", price: 0, cost: 0 }, { name: "Reverie 10ml", price: 0, cost: 0 }, { name: "Hearth 10ml", price: 0, cost: 0 }]);
 
-  const t = (en: string, id: string) => (language === "id" ? id : en);
   // Stored values are USD; inputs show and accept the selected currency.
   const shown = (usdValue: number) => Number(convertInput(usdValue).toFixed(currency === "IDR" ? 0 : 2));
   const moneyStep = currency === "IDR" ? "100" : "0.01";
@@ -202,14 +202,14 @@ export default function PricingPage() {
               </thead>
               <tbody>
                 {pricing.rows.map((row) => (
-                  <tr className={row.size === REF_SIZE ? "border-b border-ink/10 bg-[#f2ebe0] font-semibold" : "border-b border-ink/10"} key={row.size}>
+                  <tr className={row.size === REF_SIZE ? "border-b border-ink/10 bg-brand-soft/60 font-semibold" : "border-b border-ink/10"} key={row.size}>
                     <td className="px-3 py-3">{row.size}ml</td>
                     <td className="px-3 py-3 text-right">{formatMoney(row.newCost)}</td>
                     <td className="px-3 py-3 text-right">{formatMoney(row.newPrice)}</td>
                     <td className="px-3 py-3 text-right">{formatMoney(row.refillPrice)}</td>
                     <td className="px-3 py-3 text-right">{formatMoney(row.giving)}</td>
                     <td className="px-3 py-3 text-right">{formatMoney(row.netProfit)}</td>
-                    <td className={`px-3 py-3 text-right ${marginColor(row.margin)}`}>{row.margin.toFixed(1)}%</td>
+                    <td className={`px-3 py-3 text-right ${marginColor(row.margin)}`}>{percent(row.margin)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -247,7 +247,7 @@ export default function PricingPage() {
               <div className="flex justify-between"><span>{t("Individual prices", "Harga satuan")}</span><span>{formatMoney(bundle.totalPrice)}</span></div>
               <div className="flex justify-between text-success"><span>{t("Customer saves", "Pelanggan hemat")} ({inputs.discount}%)</span><span>-{formatMoney(bundle.savings)}</span></div>
               <div className="flex justify-between"><span>{t("Total cost", "Total biaya")}</span><span>{formatMoney(bundle.totalCost)}</span></div>
-              <div className="flex justify-between"><span>{t("Bundle profit", "Laba bundel")}</span><span className={marginColor(bundle.margin)}>{formatMoney(bundle.profit)} ({bundle.margin.toFixed(1)}%)</span></div>
+              <div className="flex justify-between"><span>{t("Bundle profit", "Laba bundel")}</span><span className={marginColor(bundle.margin)}>{formatMoney(bundle.profit)} ({percent(bundle.margin)})</span></div>
               <div className="flex justify-between border-t border-ink/10 pt-3 text-lg font-semibold"><span>{t("Bundle price", "Harga bundel")}</span><span>{formatMoney(bundle.price)}</span></div>
             </div>
           </div>

@@ -72,6 +72,13 @@ Note: at the time of writing, the Supabase address in `.env.local` does not reso
 - `convertInput(usd)` gives the number to put inside an input box.
 - `parseInput(text)` turns what the user typed back into USD.
 
+**Two languages.** Every word on screen comes in English and Indonesian. The sidebar has the switch: a language icon, then an English (UK flag) and an Indonesia button. The choice is saved in the browser.
+
+- Text written straight into a page: `const { t } = useLocale();` then `{t("Save", "Simpan")}`.
+- Text kept in state, like a status line or an error: store both versions with `text("Saved", "Tersimpan")` and show it with `{tx(status)}`. A plain string would stay in whichever language was active when it was set.
+- Dates: `formatDate(value)`. Payment methods and roles: `paymentLabel("cash")`, `roleLabel("owner")`. Both follow the language.
+- Values saved to the database (`cash`, `manual_adjustment`, `planned` ...) stay in English; only what is shown is translated.
+
 **Roles.** A user is `owner`, `manager` or `staff`.
 
 | Area | staff | manager | owner |
@@ -163,7 +170,8 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | --- | --- |
 | `app-sidebar.tsx` | The sidebar and the phone menu. Exports `AppShell`. **To add a page to the menu, add one entry to the `navGroups` list.** Each entry can have `roles` to limit who sees it. Hidden on `/login` |
 | `top-nav.tsx` | `AppNav`: the sticky header at the top of each page (title, subtitle, optional status on the right) |
-| `locale-controls.tsx` | The EN/ID and $/Rp switches shown in the sidebar |
+| `locale-controls.tsx` | `LanguageSwitch` (language icon plus a flag button per language, also on the login page) and `LocaleControls` (language plus the $ / Rp currency switch, in the sidebar) |
+| `flags.tsx` | The UK and Indonesia flags, drawn as SVG because Windows does not show flag emoji |
 
 ### `src/lib` — logic and data
 
