@@ -1,14 +1,18 @@
 // Report calculations. Pure functions: they take sales that are already loaded and add
 // them up. No database and no React here, so the numbers are easy to check on their own.
 
+import type { Expense, ExpenseCategory } from "@/lib/expenses/repository";
 import type { SaleDetail } from "@/lib/sales/history";
 
 export type DayRow = { date: string; transactions: number; units: number; revenue: number };
-export type ProductRow = { productId: string; productName: string; units: number; revenue: number; share: number };
+export type ProductRow = { productId: string; productName: string; units: number; revenue: number; cost: number; profit: number; share: number };
 export type PaymentRow = { method: string; transactions: number; revenue: number; share: number };
 
 export type SalesReport = {
   revenue: number;
+  /** Cost of goods sold: units x the product's cost at the time of sale. */
+  cogs: number;
+  grossProfit: number;
   transactions: number;
   units: number;
   averageTicket: number;
@@ -49,6 +53,7 @@ export function buildSalesReport(sales: SaleDetail[], from: string, to: string):
   const productRows = new Map<string, ProductRow>();
   const paymentRows = new Map<string, PaymentRow>();
   let revenue = 0;
+  let cogs = 0;
   let units = 0;
 
   for (const sale of sales) {
@@ -69,9 +74,13 @@ export function buildSalesReport(sales: SaleDetail[], from: string, to: string):
     paymentRows.set(sale.paymentMethod, payment);
 
     for (const item of sale.items) {
-      const product = productRows.get(item.productId) ?? { productId: item.productId, productName: item.productName, units: 0, revenue: 0, share: 0 };
+      const product = productRows.get(item.productId) ?? { productId: item.productId, productName: item.productName, units: 0, revenue: 0, cost: 0, profit: 0, share: 0 };
+      const lineCost = item.quantity * (item.unitCost ?? 0);
+      cogs += lineCost;
       product.units += item.quantity;
       product.revenue += item.quantity * item.unitPrice;
+      product.cost += lineCost;
+      product.profit = product.revenue - product.cost;
       productRows.set(item.productId, product);
     }
   }
@@ -80,11 +89,46 @@ export function buildSalesReport(sales: SaleDetail[], from: string, to: string):
 
   return {
     revenue,
+    cogs,
+    grossProfit: revenue - cogs,
     transactions: sales.length,
     units,
     averageTicket: sales.length > 0 ? revenue / sales.length : 0,
     byDay: Array.from(dayRows.values()).sort((left, right) => left.date.localeCompare(right.date)),
     byProduct: Array.from(productRows.values()).map((row) => ({ ...row, share: share(row.revenue) })).sort((left, right) => right.revenue - left.revenue),
     byPayment: Array.from(paymentRows.values()).map((row) => ({ ...row, share: share(row.revenue) })).sort((left, right) => right.revenue - left.revenue),
+  };
+}
+
+export type ExpenseLine = { category: ExpenseCategory; amount: number; share: number };
+
+export type ProfitAndLoss = {
+  revenue: number;
+  cogs: number;
+  grossProfit: number;
+  grossMargin: number;
+  expenses: number;
+  byCategory: ExpenseLine[];
+  netProfit: number;
+  netMargin: number;
+};
+
+/** Revenue - cost of goods = gross profit; gross profit - operating expenses = net profit. */
+export function buildProfitAndLoss(report: SalesReport, expenses: Expense[]): ProfitAndLoss {
+  const totals = new Map<ExpenseCategory, number>();
+  for (const expense of expenses) totals.set(expense.category, (totals.get(expense.category) ?? 0) + expense.amount);
+  const expenseTotal = Array.from(totals.values()).reduce((sum, amount) => sum + amount, 0);
+  const netProfit = report.grossProfit - expenseTotal;
+  const margin = (amount: number) => (report.revenue > 0 ? (amount / report.revenue) * 100 : 0);
+
+  return {
+    revenue: report.revenue,
+    cogs: report.cogs,
+    grossProfit: report.grossProfit,
+    grossMargin: margin(report.grossProfit),
+    expenses: expenseTotal,
+    byCategory: Array.from(totals, ([category, amount]) => ({ category, amount, share: expenseTotal > 0 ? (amount / expenseTotal) * 100 : 0 })).sort((left, right) => right.amount - left.amount),
+    netProfit,
+    netMargin: margin(netProfit),
   };
 }

@@ -138,14 +138,17 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `page.tsx` | `/` | Dashboard: four stat cards, recent sales, quick links |
 | `login/page.tsx` | `/login` | Sign in or create an account with Supabase |
 | `pos/page.tsx` | `/pos` | The till. Pick products, choose a payment method, record the sale. If offline, the sale is queued and sent later |
-| `catalog/page.tsx` | `/catalog` | Product list with Edit and Delete on each row, one form that both adds and edits, and a Categories card (add, rename, delete) |
+| `catalog/page.tsx` | `/catalog` | Product list with Edit and Delete on each row, one form that both adds and edits (price and cost / HPP), and a Categories card (add, rename, delete). Managers see each product's HPP and margin |
 | `inventory/page.tsx` | `/inventory` | Stock levels, low-stock warning, stock adjustments and their history |
 | `sales/page.tsx` | `/sales` | Sales list with totals for today or the last 50 |
 | `sales/[saleId]/page.tsx` | `/sales/<id>` | One receipt. `[saleId]` in the folder name means "any value here", read with `use(params)` |
 | `analytics/page.tsx` | `/analytics` | Revenue for a chosen period, a seven-day bar chart, payment mix, top receipts |
-| `reports/page.tsx` | `/reports` | Reports for a chosen period: summary, sales by product, payment methods, sales by day, stock on hand, production. Each table exports to CSV, and Print gives a plain version. See section 9 |
+| `reports/page.tsx` | `/reports` | Reports for a chosen period: summary (revenue, gross and net profit), profit and loss, sales by product with profit, payment methods, sales by day, stock on hand (retail and cost value), production. Each table exports to CSV, and Print gives a plain version. See section 9 |
 | `pricing/page.tsx` | `/pricing` | Pricing calculator: cost per size, new-bottle and refill prices, bundles. Pure calculation, saves nothing |
-| `production/page.tsx` | `/production` | Batch planner: how much oil, alcohol and packaging a batch needs and what it costs. Can save the batch, change a saved batch's status, and delete it |
+| `production/page.tsx` | `/production` | Batch planner: how much oil, alcohol and packaging a batch needs and what it costs. Can save the batch, change a saved batch's status, and delete it. Choosing **Finish...** opens `FinishBatchPanel`, which takes the materials out of stock and adds the finished bottles to product stock |
+| `expenses/page.tsx` | `/expenses` | Operating expenses (rent, salaries, ads...) for a chosen month: add, edit, delete, totals per category. Managers and owners only |
+| `materials/page.tsx` | `/materials` | Raw materials with stock, average cost and value. Three forms: record a purchase, adjust (stock take or spill), add or edit a material. Shows the movement log |
+| `suppliers/page.tsx` | `/suppliers` | Suppliers with what you have spent with each and when you last bought. Add, edit, delete |
 | `team/page.tsx` | `/team` | Owners add users, change their role, and remove them |
 
 **Colour tokens.** Colours are named tokens defined at the top of `globals.css` (`text-ink`, `text-muted`, `text-subtle`, `text-brand-strong`, `bg-brand-soft`, `border-ink/10` ...), not raw hex. The full list, what each is for, and the accessibility rules are in `design-system/biznizer/MASTER.md`.
@@ -196,16 +199,18 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 
 | File | Functions | Use |
 | --- | --- | --- |
-| `catalog/types.ts` | `CatalogProduct` | The shape of a product: id, name, category, price, stock, sku |
+| `catalog/types.ts` | `CatalogProduct` | The shape of a product: id, name, category, price, cost (HPP), stock, sku |
 | `catalog/repository.ts` | `refreshCatalog`, `getCachedCatalog`, `createCatalogProduct`, `updateCatalogProduct`, `deleteCatalogProduct`, `getCatalogCategories`, `createCatalogCategory`, `renameCatalogCategory`, `deleteCatalogCategory` | Everything for products and categories. `refreshCatalog` also saves a copy in the browser so the POS works offline |
 | `catalog/demo-products.ts` | `demoProducts` | Four sample perfumes |
 | `sales/repository.ts` | `toSalePayload`, `recordSale` | Turn a cart into a sale (grouping repeated products into quantities) and save it |
 | `sales/history.ts` | `getRecentSales`, `getSaleDetail`, `getSalesInRange` | Read the latest 50 sales, one receipt, or every sale (with its items) between two dates |
-| `reports/summary.ts` | `buildSalesReport`, `localDateKey`, `startOfLocalDay`, `addDays` | Pure maths: adds loaded sales up into totals, per day, per product and per payment method. No database |
+| `reports/summary.ts` | `buildSalesReport`, `buildProfitAndLoss`, `localDateKey`, `startOfLocalDay`, `addDays` | Pure maths: adds loaded sales up into totals, per day, per product and per payment method, with cost of goods and profit; `buildProfitAndLoss` then takes off expenses. No database |
+| `expenses/repository.ts` | `getExpensesInRange`, `createExpense`, `updateExpense`, `deleteExpense`, `expenseCategoryLabels` | Operating expenses, by date range |
+| `materials/repository.ts` | `getMaterials`, `createMaterial`, `updateMaterial`, `deleteMaterial`, `getSuppliers`, `createSupplier`, `updateSupplier`, `deleteSupplier`, `getMaterialMovements`, `recordMaterialMovement` | Raw materials, suppliers and the material stock log. Stock only changes through `recordMaterialMovement`, so every change is logged |
 | `reports/csv.ts` | `toCsv`, `downloadCsv` | Turns table rows into a `.csv` file the browser downloads |
 | `inventory/repository.ts` | `getInventoryMovements`, `adjustInventory` | Stock history and manual stock changes |
 | `production/calculator.ts` | `calculateProduction` | Pure maths: from bottle counts and costs to litres of liquid, packaging needed and total cost. No database |
-| `production/repository.ts` | `getProductionBatches`, `createProductionBatch`, `setProductionBatchStatus`, `deleteProductionBatch` | Load, save, update and delete batches |
+| `production/repository.ts` | `getProductionBatches`, `createProductionBatch`, `completeProductionBatch`, `setProductionBatchStatus`, `deleteProductionBatch` | Load, save, finish, update and delete batches. Each batch carries `requirements` (material needed per kind) |
 | `offline/database.ts` | `offlineDatabase` | The browser database (Dexie). Tables: `pendingSales` (sales waiting to sync), `catalogProducts` (offline copy of the catalog), and the `demo*` tables used by demo mode |
 | `demo/store.ts` | `demoGetCatalog`, `demoRecordSale`, ... | The demo-mode version of every repository function. Mirrors what Supabase does: a sale lowers stock, an adjustment writes a movement, and so on |
 
@@ -221,6 +226,8 @@ Migrations are SQL files that run in date order to build the database.
 | `20260913000100_sales.sql` | Tables `sales` and `sale_items`, and `record_sale()`, which saves a sale and its items in one step |
 | `20260915000100_production_batches.sql` | Table `production_batches` |
 | `20260916000100_inventory_adjustments.sql` | Table `inventory_movements` and `adjust_inventory()`, which changes stock and logs why |
+| `20261126000100_profit_and_expenses.sql` | `products.cost`, `sale_items.unit_cost`, a new `record_sale()` that copies the product's cost into each sale line, and table `expenses` (managers and owners only) |
+| `20261126000200_materials_and_purchasing.sql` | Tables `suppliers`, `materials`, `material_movements`; `record_material_movement()` (changes stock, updates average cost on purchases) and `complete_production_batch()` (uses materials and adds finished stock in one step) |
 
 **Row level security (RLS)** means the database itself checks who is asking. Even if someone bypassed the app, they could not read another shop's data. It is also why the real database returns nothing unless you are signed in.
 
@@ -294,7 +301,26 @@ No database change was needed for any of this. The existing policies already let
 - Production uses the latest 50 batches, so a very long period could miss older ones.
 - CSV amounts are plain numbers in the currency selected in the sidebar, so a spreadsheet can add them up.
 
-## 10. How to do common things
+## 10. Profit, materials and production
+
+These pieces were added after looking at what tools like Randu offer, picking the parts a perfume maker needs first.
+
+**Profit.** Each product has a cost (HPP), set on the Catalog page. When a sale is recorded, the database copies that cost into the sale line (`sale_items.unit_cost`), so changing a cost later does not rewrite old profit. Reports then work out:
+
+- Revenue − cost of goods sold = **gross profit**
+- Gross profit − expenses from the Expenses page = **net profit**
+
+Sales made before costs were tracked have no cost, so the report warns that profit looks higher than it is.
+
+**Why material purchases are not expenses.** Buying 1 L of oil is not a cost yet: it becomes one when the oil is in a bottle that sells. That cost already reaches profit through the product's HPP. Counting the purchase as an expense too would count it twice, so the Expenses page is for running costs only.
+
+**Materials.** Every stock change is a movement: purchase, used in production, stock take, or waste. A purchase updates the average cost: (old stock × old average + bought × price) ÷ new stock. Example: 282.2 ml at $0.09 plus 1,000 ml bought for $120 gives $0.1134 per ml.
+
+**Finishing a batch.** A saved batch remembers how much oil, alcohol, bottles, labels and boxes it needs. Choosing **Finish...** on the Production page suggests a material for each line (matched by its "used as" kind) and lets you say which products the finished bottles go to. One database call (`complete_production_batch`) does it all or nothing, then the batch is locked as completed.
+
+**Still to do.** Product cost is typed in by hand; it is not yet worked out from the batch. Customers, member discounts and bundles at the POS are the next gap compared with Randu.
+
+## 11. How to do common things
 
 - **Add a page:** create `src/app/<name>/page.tsx`, start it with `<AppNav title="..." />`, then add it to `navGroups` in `src/components/app-sidebar.tsx`. If it should be restricted, also add its path to `roleCanAccess` in `src/lib/supabase/proxy.ts`.
 - **Add a new kind of data:** write a migration for the table, add a repository function in `src/lib`, add the matching function in `src/lib/demo/store.ts` (and a table in `src/lib/offline/database.ts`), then call the repository function from the page.

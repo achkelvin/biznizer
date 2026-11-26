@@ -18,7 +18,7 @@ import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
 import { AppNav } from "@/components/top-nav";
 import { text, useLocale, type Text } from "@/lib/locale";
 
-const emptyForm = { name: "", sku: "", price: "", stock: "", categoryId: "" };
+const emptyForm = { name: "", sku: "", price: "", cost: "", stock: "", categoryId: "" };
 
 const rowActionClass = "rounded-lg px-2.5 py-1.5 text-xs font-semibold transition";
 
@@ -81,6 +81,7 @@ export default function CatalogPage() {
       name: product.name,
       sku: product.sku,
       price: String(Number(convertInput(product.price).toFixed(currency === "IDR" ? 0 : 2))),
+      cost: String(Number(convertInput(product.cost ?? 0).toFixed(currency === "IDR" ? 0 : 2))),
       stock: String(product.stock),
       categoryId: product.categoryId ?? "",
     });
@@ -93,7 +94,7 @@ export default function CatalogPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const details = { name: form.name.trim(), sku: form.sku.trim().toUpperCase(), price: parseInput(form.price), categoryId: form.categoryId || null };
+    const details = { name: form.name.trim(), sku: form.sku.trim().toUpperCase(), price: parseInput(form.price), cost: parseInput(form.cost || "0"), categoryId: form.categoryId || null };
 
     const saved = editingId
       ? await run(text("Saving changes...", "Menyimpan perubahan..."), text(`${details.name} updated`, `${details.name} diperbarui`), () => updateCatalogProduct(editingId, details))
@@ -128,6 +129,9 @@ export default function CatalogPage() {
     if (deleted && form.categoryId === category.id) setForm((current) => ({ ...current, categoryId: "" }));
   }
 
+  /** Profit share of the selling price, or null when no cost is set yet. */
+  const marginOf = (product: CatalogProduct) => (product.cost && product.price > 0 ? ((product.price - product.cost) / product.price) * 100 : null);
+
   const productColumns = canEdit ? "grid-cols-[minmax(0,1fr)_90px_60px_150px]" : "grid-cols-[minmax(0,1fr)_110px_90px]";
 
   return (
@@ -159,7 +163,9 @@ export default function CatalogPage() {
                   <div className={`grid ${productColumns} items-center gap-3 border-b border-ink/10 px-5 py-4 last:border-0 ${editingId === product.id ? "bg-white/70" : ""}`} key={product.id}>
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-ink">{product.name}</p>
-                      <p className="mt-1 truncate text-sm text-muted">{product.category === "Uncategorized" ? t("Uncategorized", "Tanpa kategori") : product.category} · {formatMoney(product.price)}</p>
+                      <p className="mt-1 truncate text-sm text-muted">{product.category === "Uncategorized" ? t("Uncategorized", "Tanpa kategori") : product.category} · {formatMoney(product.price)}
+                        {canEdit ? (marginOf(product) === null ? <span className="text-brand-strong"> · {t("no cost set", "HPP belum diisi")}</span> : <span> · HPP {formatMoney(product.cost ?? 0)} · {t("margin", "margin")} {Math.round(marginOf(product) ?? 0)}%</span>) : null}
+                      </p>
                     </div>
                     <span className="truncate text-sm text-muted">{product.sku}</span>
                     <span className={`text-right text-sm font-semibold ${product.stock === 0 ? "text-brand-strong" : "text-ink"}`}>{product.stock}</span>
@@ -209,6 +215,14 @@ export default function CatalogPage() {
                     {t("Price", "Harga")} ({currency})
                     <input required min="0" step={currency === "IDR" ? "1" : "0.01"} type="number" className="input-field" value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} />
                   </label>
+                  <label className="block text-sm font-semibold text-ink">
+                    {t("Cost / HPP", "HPP")} ({currency})
+                    <input min="0" step={currency === "IDR" ? "1" : "0.01"} type="number" className="input-field" value={form.cost} onChange={(event) => setForm({ ...form, cost: event.target.value })} />
+                  </label>
+                </div>
+                <p className="-mt-2 text-xs leading-5 text-muted">{t("What one unit costs to make: liquid, bottle and packaging. Used for profit reports; never shown in the POS.", "Biaya membuat satu unit: cairan, botol, dan kemasan. Dipakai untuk laporan laba; tidak tampil di kasir.")}</p>
+
+                <div>
                   <label className="block text-sm font-semibold text-ink">
                     {editingProduct ? t("Stock (read only)", "Stok (hanya baca)") : t("Stock", "Stok")}
                     <input required disabled={Boolean(editingProduct)} min="0" step="1" type="number" className="input-field disabled:opacity-60" value={form.stock} onChange={(event) => setForm({ ...form, stock: event.target.value })} />

@@ -1,6 +1,8 @@
 import Dexie, { type EntityTable } from "dexie";
 
 import type { CatalogProduct } from "@/lib/catalog/types";
+import type { Expense } from "@/lib/expenses/repository";
+import type { Material, MaterialMovement, Supplier } from "@/lib/materials/repository";
 import type { InventoryMovement } from "@/lib/inventory/repository";
 import type { ProductionBatch } from "@/lib/production/repository";
 import type { SaleDetail } from "@/lib/sales/history";
@@ -24,6 +26,10 @@ export class BiznizerDatabase extends Dexie {
   demoMovements!: EntityTable<InventoryMovement, "id">;
   demoBatches!: EntityTable<ProductionBatch, "id">;
   demoMembers!: EntityTable<TeamMember, "userId">;
+  demoExpenses!: EntityTable<Expense, "id">;
+  demoMaterials!: EntityTable<Material, "id">;
+  demoSuppliers!: EntityTable<Supplier, "id">;
+  demoMaterialMovements!: EntityTable<MaterialMovement, "id">;
 
   constructor() {
     super("biznizer");
@@ -40,6 +46,14 @@ export class BiznizerDatabase extends Dexie {
     });
     this.version(5).stores({
       demoCategories: "id",
+    });
+    this.version(6).stores({
+      demoExpenses: "id, spentOn",
+    });
+    this.version(7).stores({
+      demoMaterials: "id, name",
+      demoSuppliers: "id, name",
+      demoMaterialMovements: "id, createdAt, materialId",
     });
   }
 }

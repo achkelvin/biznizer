@@ -15,6 +15,8 @@ export type SaleDetail = SaleRecord & {
     productName: string;
     quantity: number;
     unitPrice: number;
+    /** The product's cost when it was sold. Missing on sales recorded before costs were tracked. */
+    unitCost?: number;
   }>;
 };
 
@@ -65,7 +67,7 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
 
   const { data: itemRows, error: itemsError } = await supabase
     .from("sale_items")
-    .select("product_id, quantity, unit_price")
+    .select("product_id, quantity, unit_price, unit_cost")
     .eq("sale_id", saleId);
 
   if (itemsError) throw itemsError;
@@ -90,6 +92,7 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
       productName: productNames.get(item.product_id) ?? "Deleted product",
       quantity: item.quantity,
       unitPrice: Number(item.unit_price),
+      unitCost: Number(item.unit_cost ?? 0),
     })),
   };
 }
@@ -122,13 +125,13 @@ export async function getSalesInRange(from: Date, to: Date): Promise<SaleDetail[
     if (data.length < PAGE_SIZE) break;
   }
 
-  const items: Array<{ sale_id: string; product_id: string; quantity: number; unit_price: number | string }> = [];
+  const items: Array<{ sale_id: string; product_id: string; quantity: number; unit_price: number | string; unit_cost: number | string | null }> = [];
   for (let start = 0; start < sales.length; start += ID_CHUNK) {
     const saleIds = sales.slice(start, start + ID_CHUNK).map((sale) => sale.id);
     for (let page = 0; ; page += 1) {
       const { data, error } = await supabase
         .from("sale_items")
-        .select("sale_id, product_id, quantity, unit_price")
+        .select("sale_id, product_id, quantity, unit_price, unit_cost")
         .in("sale_id", saleIds)
         .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
       if (error) throw error;
@@ -148,7 +151,7 @@ export async function getSalesInRange(from: Date, to: Date): Promise<SaleDetail[
   const itemsBySale = new Map<string, SaleDetail["items"]>();
   for (const item of items) {
     const list = itemsBySale.get(item.sale_id) ?? [];
-    list.push({ productId: item.product_id, productName: productNames.get(item.product_id) ?? "Deleted product", quantity: item.quantity, unitPrice: Number(item.unit_price) });
+    list.push({ productId: item.product_id, productName: productNames.get(item.product_id) ?? "Deleted product", quantity: item.quantity, unitPrice: Number(item.unit_price), unitCost: Number(item.unit_cost ?? 0) });
     itemsBySale.set(item.sale_id, list);
   }
 

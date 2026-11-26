@@ -9,6 +9,7 @@ type ProductRow = {
   id: string;
   name: string;
   price: number | string;
+  cost: number | string;
   sku: string;
   category_id: string | null;
 };
@@ -30,6 +31,8 @@ export type CatalogProductChanges = {
   name: string;
   sku: string;
   price: number;
+  /** Cost of one unit (HPP), in USD. */
+  cost: number;
   categoryId: string | null;
 };
 
@@ -37,6 +40,7 @@ export type NewCatalogProduct = {
   name: string;
   sku: string;
   price: number;
+  cost: number;
   categoryId: string | null;
   stock: number;
 };
@@ -54,7 +58,7 @@ export async function refreshCatalog(): Promise<CatalogProduct[]> {
 
   const supabase = createClient();
   const [{ data: productRows, error: productsError }, { data: inventoryRows, error: inventoryError }, { data: categoryRows, error: categoriesError }] = await Promise.all([
-    supabase.from("products").select("id, name, price, sku, category_id").eq("store_id", storeId).eq("active", true).order("name"),
+    supabase.from("products").select("id, name, price, cost, sku, category_id").eq("store_id", storeId).eq("active", true).order("name"),
     supabase.from("inventory").select("product_id, quantity").eq("store_id", storeId),
     supabase.from("categories").select("id, name").eq("store_id", storeId),
   ]);
@@ -71,6 +75,7 @@ export async function refreshCatalog(): Promise<CatalogProduct[]> {
     categoryId: product.category_id,
     category: product.category_id ? categoryNames.get(product.category_id) ?? "Uncategorized" : "Uncategorized",
     price: Number(product.price),
+    cost: Number(product.cost),
     stock: inventoryByProduct.get(product.id) ?? 0,
     sku: product.sku,
   }));
@@ -105,6 +110,7 @@ export async function createCatalogProduct(product: NewCatalogProduct) {
       name: product.name,
       sku: product.sku,
       price: product.price,
+      cost: product.cost,
     })
     .select("id")
     .single();
@@ -127,7 +133,7 @@ export async function updateCatalogProduct(productId: string, changes: CatalogPr
 
   const { error } = await createClient()
     .from("products")
-    .update({ name: changes.name, sku: changes.sku, price: changes.price, category_id: changes.categoryId, updated_at: new Date().toISOString() })
+    .update({ name: changes.name, sku: changes.sku, price: changes.price, cost: changes.cost, category_id: changes.categoryId, updated_at: new Date().toISOString() })
     .eq("store_id", storeId)
     .eq("id", productId);
   if (error) throw error;

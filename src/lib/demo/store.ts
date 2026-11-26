@@ -8,10 +8,12 @@
 import { demoProducts } from "@/lib/catalog/demo-products";
 import type { CatalogCategory, CatalogProductChanges, NewCatalogProduct } from "@/lib/catalog/repository";
 import type { CatalogProduct } from "@/lib/catalog/types";
+import type { Expense, ExpenseInput } from "@/lib/expenses/repository";
 import type { InventoryMovement } from "@/lib/inventory/repository";
 import { offlineDatabase } from "@/lib/offline/database";
 import type { ProductionInputs, ProductionResults } from "@/lib/production/calculator";
-import type { ProductionBatch } from "@/lib/production/repository";
+import type { Material, MaterialInput, MaterialMovement, MovementInput, Supplier, SupplierInput } from "@/lib/materials/repository";
+import { batchRequirements, type BatchConsumption, type BatchReceipt, type ProductionBatch } from "@/lib/production/repository";
 import type { SaleDetail, SaleRecord } from "@/lib/sales/history";
 import type { SalePayload } from "@/lib/sales/repository";
 import type { StoreRole, TeamMember } from "@/lib/supabase/auth";
@@ -60,12 +62,12 @@ async function assertSkuFree(sku: string, exceptProductId?: string) {
 export async function demoCreateProduct(product: NewCatalogProduct) {
   await seedProducts();
   await assertSkuFree(product.sku);
-  await db.demoProducts.put({ id: crypto.randomUUID(), name: product.name, sku: product.sku, price: product.price, stock: product.stock, categoryId: product.categoryId, category: "" });
+  await db.demoProducts.put({ id: crypto.randomUUID(), name: product.name, sku: product.sku, price: product.price, cost: product.cost, stock: product.stock, categoryId: product.categoryId, category: "" });
 }
 
 export async function demoUpdateProduct(productId: string, changes: CatalogProductChanges) {
   await assertSkuFree(changes.sku, productId);
-  const updated = await db.demoProducts.update(productId, { name: changes.name, sku: changes.sku, price: changes.price, categoryId: changes.categoryId });
+  const updated = await db.demoProducts.update(productId, { name: changes.name, sku: changes.sku, price: changes.price, cost: changes.cost, categoryId: changes.categoryId });
   if (!updated) throw new Error("Product not found.");
 }
 
@@ -107,7 +109,7 @@ export async function demoRecordSale(payload: SalePayload) {
       if (!product) throw new Error("A product in this sale no longer exists.");
       if (product.stock < line.quantity) throw new Error(`Not enough stock for ${product.name}.`);
       await db.demoProducts.update(product.id, { stock: product.stock - line.quantity });
-      items.push({ productId: product.id, productName: product.name, quantity: line.quantity, unitPrice: line.unitPrice });
+      items.push({ productId: product.id, productName: product.name, quantity: line.quantity, unitPrice: line.unitPrice, unitCost: product.cost ?? 0 });
     }
 
     await db.demoSales.put({ id: payload.saleId, total: payload.total, paymentMethod: payload.paymentMethod, createdAt: new Date().toISOString(), items });
@@ -153,7 +155,16 @@ export async function demoGetProductionBatches(): Promise<ProductionBatch[]> {
 }
 
 export async function demoCreateProductionBatch(inputs: ProductionInputs, results: ProductionResults) {
-  await db.demoBatches.put({ id: crypto.randomUUID(), name: inputs.name, status: "planned", totalUnits: results.totalUnits, totalCost: results.grandTotal, createdAt: new Date().toISOString() });
+  await db.demoBatches.put({
+    id: crypto.randomUUID(),
+    name: inputs.name,
+    status: "planned",
+    totalUnits: results.totalUnits,
+    totalCost: results.grandTotal,
+    createdAt: new Date().toISOString(),
+    requirements: batchRequirements(results),
+    plan: { numScents: inputs.numScents, qty30: inputs.qty30, qty10: inputs.qty10 },
+  });
 }
 
 export async function demoSetProductionBatchStatus(batchId: string, status: ProductionBatch["status"]) {
@@ -163,6 +174,149 @@ export async function demoSetProductionBatchStatus(batchId: string, status: Prod
 
 export async function demoDeleteProductionBatch(batchId: string) {
   await db.demoBatches.delete(batchId);
+}
+
+// ---------- Expenses ----------
+
+export async function demoGetExpensesInRange(fromKey: string, toKey: string): Promise<Expense[]> {
+  // spentOn is YYYY-MM-DD, so a text range is a date range. Both ends are included.
+  const rows = await db.demoExpenses.where("spentOn").between(fromKey, toKey, true, true).toArray();
+  return rows.sort((left, right) => right.spentOn.localeCompare(left.spentOn) || right.createdAt.localeCompare(left.createdAt));
+}
+
+export async function demoCreateExpense(input: ExpenseInput) {
+  await db.demoExpenses.put({ id: crypto.randomUUID(), ...input, createdAt: new Date().toISOString() });
+}
+
+export async function demoUpdateExpense(expenseId: string, input: ExpenseInput) {
+  const updated = await db.demoExpenses.update(expenseId, input);
+  if (!updated) throw new Error("Expense not found.");
+}
+
+export async function demoDeleteExpense(expenseId: string) {
+  await db.demoExpenses.delete(expenseId);
+}
+
+// ---------- Materials and suppliers ----------
+
+/** First visit: a starter set of perfume materials, so production and purchasing can be tried at once. */
+async function seedMaterials() {
+  if ((await db.demoMaterials.count()) > 0) return;
+  await db.demoMaterials.bulkPut([
+    { id: "mat-oil-amber", name: "Amber fragrance oil", kind: "oil", unit: "ml", stock: 500, avgCost: 0.09, lowStockAt: 100 },
+    { id: "mat-alcohol", name: "Perfumer's alcohol", kind: "alcohol", unit: "ml", stock: 5000, avgCost: 0.0095, lowStockAt: 1000 },
+    { id: "mat-bottle30", name: "30ml bottle + sprayer", kind: "bottle30", unit: "pcs", stock: 80, avgCost: 0.6, lowStockAt: 20 },
+    { id: "mat-bottle10", name: "10ml sample vial", kind: "bottle10", unit: "pcs", stock: 60, avgCost: 0.25, lowStockAt: 20 },
+    { id: "mat-label", name: "Label set", kind: "label", unit: "pcs", stock: 150, avgCost: 0.1, lowStockAt: 30 },
+    { id: "mat-box", name: "Outer box", kind: "box", unit: "pcs", stock: 70, avgCost: 0.3, lowStockAt: 20 },
+  ]);
+}
+
+export async function demoGetMaterials(): Promise<Material[]> {
+  await seedMaterials();
+  const rows = await db.demoMaterials.toArray();
+  return rows.sort((left, right) => left.name.localeCompare(right.name));
+}
+
+async function assertMaterialNameFree(name: string, exceptId?: string) {
+  const rows = await db.demoMaterials.toArray();
+  if (rows.some((row) => row.id !== exceptId && row.name.toLowerCase() === name.trim().toLowerCase())) throw new Error(`A material named ${name.trim()} already exists.`);
+}
+
+export async function demoCreateMaterial(input: MaterialInput & { stock: number }) {
+  await seedMaterials();
+  await assertMaterialNameFree(input.name);
+  await db.demoMaterials.put({ id: crypto.randomUUID(), ...input, name: input.name.trim() });
+}
+
+export async function demoUpdateMaterial(materialId: string, input: MaterialInput) {
+  await assertMaterialNameFree(input.name, materialId);
+  const updated = await db.demoMaterials.update(materialId, { ...input, name: input.name.trim() });
+  if (!updated) throw new Error("Material not found.");
+}
+
+export async function demoDeleteMaterial(materialId: string) {
+  await db.transaction("rw", db.demoMaterials, db.demoMaterialMovements, async () => {
+    await db.demoMaterials.delete(materialId);
+    await db.demoMaterialMovements.where("materialId").equals(materialId).delete();
+  });
+}
+
+export async function demoGetSuppliers(): Promise<Supplier[]> {
+  const rows = await db.demoSuppliers.toArray();
+  return rows.sort((left, right) => left.name.localeCompare(right.name));
+}
+
+async function assertSupplierNameFree(name: string, exceptId?: string) {
+  const rows = await db.demoSuppliers.toArray();
+  if (rows.some((row) => row.id !== exceptId && row.name.toLowerCase() === name.trim().toLowerCase())) throw new Error(`A supplier named ${name.trim()} already exists.`);
+}
+
+export async function demoCreateSupplier(input: SupplierInput) {
+  await assertSupplierNameFree(input.name);
+  await db.demoSuppliers.put({ id: crypto.randomUUID(), name: input.name.trim(), contact: input.contact.trim(), notes: input.notes.trim() });
+}
+
+export async function demoUpdateSupplier(supplierId: string, input: SupplierInput) {
+  await assertSupplierNameFree(input.name, supplierId);
+  const updated = await db.demoSuppliers.update(supplierId, { name: input.name.trim(), contact: input.contact.trim(), notes: input.notes.trim() });
+  if (!updated) throw new Error("Supplier not found.");
+}
+
+/** Past purchases keep their own copy of the supplier name, so they still read correctly. */
+export async function demoDeleteSupplier(supplierId: string) {
+  await db.demoSuppliers.delete(supplierId);
+}
+
+export async function demoGetMaterialMovements(limit: number): Promise<MaterialMovement[]> {
+  return db.demoMaterialMovements.orderBy("createdAt").reverse().limit(limit).toArray();
+}
+
+/** Same rules as record_material_movement in Supabase. Call inside a transaction that covers both tables. */
+async function applyMaterialMovement(input: MovementInput) {
+  const material = await db.demoMaterials.get(input.materialId);
+  if (!material) throw new Error("Material not found.");
+  if (material.stock + input.quantityDelta < 0) throw new Error(`Only ${material.stock} ${material.unit} of ${material.name} in stock.`);
+  const supplier = input.supplierId ? await db.demoSuppliers.get(input.supplierId) : undefined;
+  const isPurchase = input.reason === "purchase";
+  const unitCost = isPurchase ? Number(input.unitCost) : material.avgCost;
+  const nextStock = material.stock + input.quantityDelta;
+  // Weighted average: (old stock x old average + bought x price) / new stock.
+  const avgCost = isPurchase ? (material.stock * material.avgCost + input.quantityDelta * unitCost) / nextStock : material.avgCost;
+  await db.demoMaterials.update(material.id, { stock: nextStock, avgCost });
+  await db.demoMaterialMovements.put({
+    id: crypto.randomUUID(),
+    materialId: material.id,
+    materialName: material.name,
+    unit: material.unit,
+    supplierId: supplier?.id ?? null,
+    supplierName: supplier?.name ?? null,
+    quantityDelta: input.quantityDelta,
+    unitCost,
+    reason: input.reason,
+    reference: input.reference?.trim() || null,
+    createdAt: new Date().toISOString(),
+  });
+}
+
+export async function demoRecordMaterialMovement(input: MovementInput) {
+  await db.transaction("rw", db.demoMaterials, db.demoMaterialMovements, db.demoSuppliers, () => applyMaterialMovement(input));
+}
+
+export async function demoCompleteProductionBatch(batchId: string, consumptions: BatchConsumption[], receipts: BatchReceipt[]) {
+  await db.transaction("rw", [db.demoBatches, db.demoMaterials, db.demoMaterialMovements, db.demoSuppliers, db.demoProducts, db.demoMovements], async () => {
+    const batch = await db.demoBatches.get(batchId);
+    if (!batch) throw new Error("Batch not found.");
+    if (batch.status !== "planned") throw new Error("Only a planned batch can be completed.");
+    for (const line of consumptions) await applyMaterialMovement({ materialId: line.materialId, quantityDelta: -line.quantity, reason: "production", reference: batch.name });
+    for (const line of receipts) {
+      const product = await db.demoProducts.get(line.productId);
+      if (!product) throw new Error("A product in this batch no longer exists.");
+      await db.demoProducts.update(product.id, { stock: product.stock + line.quantity });
+      await db.demoMovements.put({ id: crypto.randomUUID(), productId: product.id, productName: product.name, quantityDelta: line.quantity, reason: "production_receipt", reference: batch.name, createdAt: new Date().toISOString() });
+    }
+    await db.demoBatches.update(batchId, { status: "completed" });
+  });
 }
 
 // ---------- Team ----------

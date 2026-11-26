@@ -38,6 +38,7 @@ const navGroups: NavGroup[] = [
       { href: "/", label: ["Dashboard", "Dasbor"], icon: <Icon><rect height="7" rx="1.5" width="7" x="3" y="3" /><rect height="7" rx="1.5" width="7" x="14" y="3" /><rect height="7" rx="1.5" width="7" x="3" y="14" /><rect height="7" rx="1.5" width="7" x="14" y="14" /></Icon> },
       { href: "/analytics", label: ["Analytics", "Analitik"], icon: <Icon><path d="M4 20V10M10 20V4M16 20v-7M21 20H3" /></Icon> },
       { href: "/reports", label: ["Reports", "Laporan"], roles: MANAGERS, icon: <Icon><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5M10 13h6M10 17h6" /></Icon> },
+      { href: "/expenses", label: ["Expenses", "Biaya"], roles: MANAGERS, icon: <Icon><rect height="14" rx="2.5" width="18" x="3" y="6" /><path d="M3 10h18M7 15h4" /></Icon> },
     ],
   },
   {
@@ -53,6 +54,8 @@ const navGroups: NavGroup[] = [
       { href: "/catalog", label: ["Catalog", "Katalog"], roles: MANAGERS, icon: <Icon><path d="M20.6 13.4 13.4 20.6a1.4 1.4 0 0 1-2 0L3 12.2V3h9.2l8.4 8.4a1.4 1.4 0 0 1 0 2z" /><circle cx="7.5" cy="7.5" r="1.2" /></Icon> },
       { href: "/inventory", label: ["Inventory", "Stok"], roles: MANAGERS, icon: <Icon><path d="m3 8 9-5 9 5v8l-9 5-9-5z" /><path d="m3 8 9 5 9-5M12 13v8" /></Icon> },
       { href: "/pricing", label: ["Pricing", "Harga"], roles: MANAGERS, icon: <Icon><rect height="18" rx="2.5" width="14" x="5" y="3" /><path d="M9 7h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01" /></Icon> },
+      { href: "/materials", label: ["Materials", "Bahan baku"], roles: MANAGERS, icon: <Icon><path d="M9 3h6M10 3v4.5a5 5 0 1 0 4 0V3" /><path d="M8.5 14h7" /></Icon> },
+      { href: "/suppliers", label: ["Suppliers", "Pemasok"], roles: MANAGERS, icon: <Icon><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7" /><circle cx="7" cy="17.5" r="1.6" /><circle cx="17" cy="17.5" r="1.6" /></Icon> },
       { href: "/production", label: ["Production", "Produksi"], roles: MANAGERS, icon: <Icon><path d="M10 3h4M11 3v5.5L5.6 18a2 2 0 0 0 1.8 3h9.2a2 2 0 0 0 1.8-3L13 8.500V3" /><path d="M8 15h8" /></Icon> },
     ],
   },
