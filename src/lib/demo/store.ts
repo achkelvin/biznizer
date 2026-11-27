@@ -19,6 +19,8 @@ import type { Expense, ExpenseInput } from "@/lib/expenses/repository";
 import type { InventoryMovement } from "@/lib/inventory/repository";
 import { documentTotals, type DocumentKind, type Invoice, type InvoiceInput, type InvoiceLine, type InvoiceView, type QuoteStatus } from "@/lib/invoices/repository";
 import { sortLines, type StockCount, type StockCountLine } from "@/lib/stock-counts/repository";
+import type { PriceLevel } from "@/lib/price-lists/repository";
+import { sortTiers, type CustomerTier, type TierInput } from "@/lib/tiers/repository";
 import { offlineDatabase } from "@/lib/offline/database";
 import { blendedCost, type ProductionInputs, type ProductionResults } from "@/lib/production/calculator";
 import type { Material, MaterialInput, MaterialMovement, MovementInput, Supplier, SupplierInput } from "@/lib/materials/repository";
@@ -370,19 +372,19 @@ export async function demoCompleteProductionBatch(batchId: string, consumptions:
 
 /** First visit: one member, so the member discount can be tried at the POS straight away. */
 async function seedCustomers() {
-  if ((await db.demoCustomers.count()) === 0) await db.demoCustomers.put({ id: "cust-sari", name: "Sari Wulandari", phone: "0812 0000 0000", notes: "Loves woody scents", discountPct: 10, points: 0 });
+  if ((await db.demoCustomers.count()) === 0) await db.demoCustomers.put({ id: "cust-sari", name: "Sari Wulandari", phone: "0812 0000 0000", notes: "Loves woody scents", discountPct: 10, points: 0, tierId: null });
 }
 
 export async function demoGetCustomers(): Promise<Customer[]> {
   await seedCustomers();
   const rows = await db.demoCustomers.toArray();
-  // Customers saved before points existed have no balance yet.
-  return rows.map((row) => ({ ...row, points: row.points ?? 0 })).sort((left, right) => left.name.localeCompare(right.name));
+  // Customers saved before points or tiers existed have no balance or tier yet.
+  return rows.map((row) => ({ ...row, points: row.points ?? 0, tierId: row.tierId ?? null })).sort((left, right) => left.name.localeCompare(right.name));
 }
 
 export async function demoCreateCustomer(input: CustomerInput): Promise<Customer> {
   await seedCustomers();
-  const customer = { id: crypto.randomUUID(), ...input, points: 0 };
+  const customer = { id: crypto.randomUUID(), ...input, tierId: input.tierId ?? null, points: 0 };
   await db.demoCustomers.put(customer);
   return customer;
 }
@@ -869,4 +871,89 @@ export async function demoDeleteStockCount(countId: string) {
   const count = await db.demoStockCounts.get(countId);
   if (count?.status === "completed") throw new Error("A finished stock count is kept as a record.");
   await db.demoStockCounts.delete(countId);
+}
+
+// ---------- Price lists and customer tiers ----------
+
+async function assertLevelNameFree(name: string, exceptId?: string) {
+  const rows = await db.demoPriceLevels.toArray();
+  if (rows.some((row) => row.id !== exceptId && row.name.toLowerCase() === name.toLowerCase())) throw new Error(`A price list named ${name} already exists.`);
+}
+
+export async function demoGetPriceLevels(): Promise<PriceLevel[]> {
+  const rows = await db.demoPriceLevels.toArray();
+  return rows.sort((left, right) => left.name.localeCompare(right.name));
+}
+
+export async function demoCreatePriceLevel(name: string): Promise<string> {
+  await assertLevelNameFree(name);
+  const id = crypto.randomUUID();
+  await db.demoPriceLevels.put({ id, name, prices: {} });
+  return id;
+}
+
+export async function demoRenamePriceLevel(levelId: string, name: string) {
+  await assertLevelNameFree(name, levelId);
+  const updated = await db.demoPriceLevels.update(levelId, { name });
+  if (!updated) throw new Error("Price list not found.");
+}
+
+/** Like "on delete set null": tiers that used the list go back to normal prices. */
+export async function demoDeletePriceLevel(levelId: string) {
+  await db.transaction("rw", db.demoPriceLevels, db.demoTiers, async () => {
+    await db.demoPriceLevels.delete(levelId);
+    for (const tier of await db.demoTiers.toArray()) if (tier.priceLevelId === levelId) await db.demoTiers.put({ ...tier, priceLevelId: null });
+  });
+}
+
+/** Same rules as set_level_prices in Supabase. */
+export async function demoSaveLevelPrices(levelId: string, entries: Array<{ productId: string; price: number | null }>) {
+  await db.transaction("rw", db.demoPriceLevels, db.demoProducts, async () => {
+    const level = await db.demoPriceLevels.get(levelId);
+    if (!level) throw new Error("Price list not found.");
+    const prices = { ...level.prices };
+    for (const entry of entries) {
+      if (!(await db.demoProducts.get(entry.productId))) throw new Error("A product on this price list no longer exists.");
+      if (entry.price === null) delete prices[entry.productId];
+      else prices[entry.productId] = entry.price;
+    }
+    await db.demoPriceLevels.put({ ...level, prices });
+  });
+}
+
+async function assertTierNameFree(name: string, exceptId?: string) {
+  const rows = await db.demoTiers.toArray();
+  if (rows.some((row) => row.id !== exceptId && row.name.toLowerCase() === name.toLowerCase())) throw new Error(`A tier named ${name} already exists.`);
+}
+
+async function assertLevelExists(levelId: string | null) {
+  if (levelId && !(await db.demoPriceLevels.get(levelId))) throw new Error("Price list not found.");
+}
+
+export async function demoGetTiers(): Promise<CustomerTier[]> {
+  return sortTiers(await db.demoTiers.toArray());
+}
+
+export async function demoCreateTier(input: TierInput) {
+  await assertTierNameFree(input.name);
+  await assertLevelExists(input.priceLevelId);
+  await db.demoTiers.put({ id: crypto.randomUUID(), ...input });
+}
+
+export async function demoUpdateTier(tierId: string, input: TierInput) {
+  await assertTierNameFree(input.name, tierId);
+  await assertLevelExists(input.priceLevelId);
+  const existing = await db.demoTiers.get(tierId);
+  if (!existing) throw new Error("Tier not found.");
+  await db.demoTiers.put({ ...existing, ...input });
+}
+
+/** Like "on delete set null": the tier's customers leave it and keep their own discount. */
+export async function demoDeleteTier(tierId: string) {
+  await db.transaction("rw", db.demoTiers, db.demoCustomers, async () => {
+    await db.demoTiers.delete(tierId);
+    await db.demoCustomers.toCollection().modify((customer) => {
+      if (customer.tierId === tierId) customer.tierId = null;
+    });
+  });
 }

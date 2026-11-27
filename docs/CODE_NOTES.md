@@ -137,8 +137,10 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `globals.css` | every page | Colours, the page background, and the reusable "glass" classes (see below) |
 | `page.tsx` | `/` | Dashboard: four stat cards, recent sales, quick links |
 | `login/page.tsx` | `/login` | Sign in or create an account with Supabase |
-| `pos/page.tsx` | `/pos` | The till. Add products (with + / − and a stock limit) or whole bundles, pick a customer (or add one with +), choose a payment method, record the sale. A member's discount comes off the total. If offline, the sale is queued and sent later |
-| `customers/page.tsx` | `/customers` | Customers with phone, notes, member discount % and points balance, plus visits, total spent and last visit worked out from sales. Search, add, edit, delete. The Loyalty points card sets how points are earned and what they are worth |
+| `pos/page.tsx` | `/pos` | The till. Add products (with + / − and a stock limit) or whole bundles, pick a customer (or add one with +), choose a payment method, record the sale. A member's discount comes off the total. Choosing a customer applies their tier: its discount and its price list (the **Prices** picker, which can also be changed by hand). If offline, the sale is queued and sent later |
+| `customers/page.tsx` | `/customers` | Customers with phone, notes, tier, own discount % and points balance, plus visits, total spent and last visit worked out from sales. A customer who has spent enough for a higher tier gets a **Move up** button. Search, add, edit, delete. The Loyalty points card sets how points are earned and what they are worth |
+| `tiers/page.tsx` | `/tiers` | Customer tiers: name, discount %, price list, spend to reach, on/off, and how many customers are in each. Add, edit, delete |
+| `price-lists/page.tsx` | `/price-lists` | Price lists (for example Reseller): add, rename, delete, and a table of every product with its cost, normal price, price on the list and margin. **Fill in every product** sets them all to the normal price minus a %, rounded to Rp 1.000 |
 | `vouchers/page.tsx` | `/vouchers` | Voucher codes: a % or fixed discount, a minimum order and an optional last day. Add, edit, delete, switch off |
 | `shifts/page.tsx` | `/shifts` | Open a shift with the cash in the drawer, record cash in or out, close it by counting. Shows a recap (sales, money by payment method, discounts, tax, unpaid) and past shifts with any cash missing or extra |
 | `debts/page.tsx` | `/debts` | Two tabs: customers who still owe for "pay later" sales, and supplier bills not paid yet. Record payments against either, and add supplier bills |
@@ -216,7 +218,9 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `catalog/repository.ts` | `refreshCatalog`, `getCachedCatalog`, `createCatalogProduct`, `updateCatalogProduct`, `deleteCatalogProduct`, `getCatalogCategories`, `createCatalogCategory`, `renameCatalogCategory`, `deleteCatalogCategory` | Everything for products and categories. `refreshCatalog` also saves a copy in the browser so the POS works offline |
 | `catalog/demo-products.ts` | `demoProducts` | Four sample perfumes |
 | `sales/repository.ts` | `CartLine`, `cartTotals`, `toSalePayload`, `recordSale` | Cart rows, the subtotal / member discount / total sum, turning a cart into a sale (same product at the same price becomes one item with a quantity), and saving it |
-| `customers/repository.ts` | `getCustomers`, `createCustomer`, `updateCustomer`, `deleteCustomer`, `getCustomerStats`, `getLoyaltySettings`, `saveLoyaltySettings`, `pointsEarned`, `maxRedeemable` | Customers, their member discount and points, and the points rules. Stats come from the sales table, so they never drift |
+| `customers/repository.ts` | `getCustomers`, `createCustomer`, `updateCustomer`, `deleteCustomer`, `getCustomerStats`, `getLoyaltySettings`, `saveLoyaltySettings`, `pointsEarned`, `maxRedeemable` | Customers, their own discount, tier and points, and the points rules. Stats come from the sales table, so they never drift |
+| `tiers/repository.ts` | `getTiers`, `createTier`, `updateTier`, `deleteTier`, `tierOf`, `memberDiscountPct`, `customerPriceLevelId`, `tierToReach` | Customer tiers, and the rules for which discount and price list a customer gets and which tier they have spent enough for |
+| `price-lists/repository.ts` | `getPriceLevels`, `createPriceLevel`, `renamePriceLevel`, `deletePriceLevel`, `saveLevelPrices`, `levelPrice` | Price lists and the price of each product on them |
 | `settings/repository.ts` | `getStoreSettings`, `saveStoreSettings`, `getVouchers`, `createVoucher`, `updateVoucher`, `deleteVoucher`, `voucherProblem`, `findVoucher` | Store settings (checkout and invoices) and vouchers |
 | `invoices/repository.ts` | `getInvoices`, `getInvoice`, `saveInvoice`, `issueInvoice`, `setQuoteStatus`, `deleteInvoice`, `documentTotals`, `paymentState`, `invoiceFromQuote` | Invoices and quotes, and the maths for their totals and payment status |
 | `stock-counts/repository.ts` | `getStockCounts`, `getStockCount`, `startStockCount`, `saveStockCount`, `completeStockCount`, `deleteStockCount`, `lineDifference`, `countSummary` | Stock counts, and the maths for differences and their value at cost |
@@ -253,6 +257,7 @@ Migrations are SQL files that run in date order to build the database.
 | `20261126000400_loyalty_and_batch_costing.sql` | Table `loyalty_settings`; `customers.points`; `sales.points_earned`, `points_redeemed`, `points_discount`; `record_sale()` replaced again to handle points (and to refuse a total that does not match its items and discount); `complete_production_batch()` now updates product cost from `unit_cost` |
 | `20261127000100_checkout_shifts_debts.sql` | Tables `store_settings`, `vouchers`, `shifts`, `shift_cash_moves`, `sale_payments`, `payables`, `payable_payments`, `capital_moves`. Sales gain QRIS and transfer, a note, voucher, tax, rounding, `paid_amount`, `owed`, `shift_id` and `due_on`. `record_sale()` replaced again and now checks tax, rounding and the voucher. New functions: `record_sale_payment()`, `open_shift()`, `add_shift_cash_move()`, `close_shift()`, `pay_payable()` |
 | `20261127000200_invoices_and_stock_counts.sql` | Tables `invoices`, `invoice_items`, `stock_counts`, `stock_count_lines`; `store_settings` gains `invoice_header`, `invoice_notes`, `invoice_due_days`. New functions: `save_invoice()`, `issue_invoice()` (records the invoice through `record_sale()`), `set_quote_status()`, `start_stock_count()`, `save_stock_count()`, `complete_stock_count()` |
+| `20261127000300_price_levels_and_tiers.sql` | Tables `price_levels`, `product_prices`, `customer_tiers`; customers gain `tier_id`. Triggers check that a tier's price list and a customer's tier belong to the same store. New function `set_level_prices()`. `record_sale()` is unchanged |
 | `20261126000200_materials_and_purchasing.sql` | Tables `suppliers`, `materials`, `material_movements`; `record_material_movement()` (changes stock, updates average cost on purchases) and `complete_production_batch()` (uses materials and adds finished stock in one step) |
 
 **Row level security (RLS)** means the database itself checks who is asking. Even if someone bypassed the app, they could not read another shop's data. It is also why the real database returns nothing unless you are signed in.
@@ -284,6 +289,8 @@ CRUD means Create, Read, Update, Delete: the four things you can do to a record.
 | Team member | yes | yes | role | yes | `/team` |
 | Invoice / quote | yes | yes | drafts and quotes not answered yet; a quote's status | drafts and quotes only | `/invoices` |
 | Stock count | yes | yes | the counts, until it is finished | counts not finished yet | `/stock-count` |
+| Price list | yes | yes | name and prices | yes (tiers using it go back to normal prices) | `/price-lists` |
+| Customer tier | yes | yes | everything | yes (its customers leave it) | `/tiers` |
 
 Some things are left out on purpose:
 
@@ -399,9 +406,24 @@ Both follow Randu's Invoice and Stock Opname screens, shaped for how Vinoux sell
 
 **Stock counts** (`/stock-count`). Starting a count makes a sheet with a line for every active product and/or every material. Type what is on the shelf and **Save counts** as you go; **Same** copies the system number when the shelf matches. Nothing changes until the count is finished, and the differences shown compare with the stock right now. **Finish count** (`complete_stock_count`, one transaction) sets each counted item's stock to the count, logs every difference (products as `stock_take` in `/inventory`, materials as `adjustment`, shown as "Stock take", in `/materials`) and keeps the stock and unit cost of that moment on the sheet, so it reads the same later. Lines left empty are not changed. The value of the differences is worked out at cost (HPP for products, average cost for materials). It is shown on the sheet but not yet put into the profit and loss report.
 
-**Still to do (seen in Randu, not built yet):** staff attendance and payroll, several warehouses or branches, a full accounting journal with balance sheet, an online store, stamp cards, customer tiers and price levels per product, consignment and partner commissions.
+**Still to do (seen in Randu, not built yet):** staff attendance and payroll, several warehouses or branches, a full accounting journal with balance sheet, an online store, stamp cards, consignment and partner commissions.
 
-## 13. How to do common things
+## 13. Price lists and customer tiers
+
+These follow Randu's "Diskon per Pelanggan" (customer tiers) and its extra price types on each product (delivery, marketplace, custom), shaped for Vinoux: resellers pay a reseller price, regulars move up from Silver to Gold.
+
+**Price lists** (`/price-lists`). A price list gives products a second price. A product with no price on the list sells at its normal price. `levelPrice(product, level)` is the one place that decides.
+
+**Customer tiers** (`/tiers`). A tier has a discount %, an optional price list and a spend to reach. Customers are put in a tier on the Customers page.
+
+- **Discount.** A customer's member discount is the bigger of their tier's and their own (`memberDiscountPct`), so a personal deal is not lost by joining a tier. It comes off the whole sale, exactly like the member discount before tiers.
+- **Prices.** Choosing a customer at the POS or in the invoice editor switches the cart to their tier's price list and re-prices it (bundles keep their bundle price). The **Prices** picker changes it by hand.
+- **Moving up.** When a customer's total spend reaches a higher tier's spend to reach, the Customers page says so with a **Move up** button (`tierToReach`). Nobody is moved automatically. Tiers with no spend to reach (like Reseller) are never suggested.
+- **Switched off tiers** give no discount and no price list, but their customers stay in them.
+
+**Nothing changes in how sales are saved.** `record_sale` already stores each item at the price it was sold at, so price lists and tiers only change what the POS and invoices put in the cart. Changing a price list later does not change past sales. As before, the server does not check unit prices or the member discount against the catalog; only managers and owners can change prices and tiers.
+
+## 14. How to do common things
 
 - **Add a page:** create `src/app/<name>/page.tsx`, start it with `<AppNav title="..." />`, then add it to `navGroups` in `src/components/app-sidebar.tsx`. If it should be restricted, also add its path to `roleCanAccess` in `src/lib/supabase/proxy.ts`.
 - **Add a new kind of data:** write a migration for the table, add a repository function in `src/lib`, add the matching function in `src/lib/demo/store.ts` (and a table in `src/lib/offline/database.ts`), then call the repository function from the page.

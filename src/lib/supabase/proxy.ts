@@ -8,7 +8,7 @@ type StoreRole = "owner" | "manager" | "staff";
 
 function roleCanAccess(role: StoreRole | null, pathname: string) {
   if (pathname.startsWith("/team") || pathname.startsWith("/capital")) return role === "owner";
-  if (pathname.startsWith("/catalog") || pathname.startsWith("/pricing") || pathname.startsWith("/production") || pathname.startsWith("/inventory") || pathname.startsWith("/reports") || pathname.startsWith("/expenses") || pathname.startsWith("/materials") || pathname.startsWith("/suppliers") || pathname.startsWith("/customers") || pathname.startsWith("/bundles") || pathname.startsWith("/vouchers") || pathname.startsWith("/debts") || pathname.startsWith("/settings") || pathname.startsWith("/invoices") || pathname.startsWith("/stock-count")) return role === "owner" || role === "manager";
+  if (pathname.startsWith("/catalog") || pathname.startsWith("/pricing") || pathname.startsWith("/production") || pathname.startsWith("/inventory") || pathname.startsWith("/reports") || pathname.startsWith("/expenses") || pathname.startsWith("/materials") || pathname.startsWith("/suppliers") || pathname.startsWith("/customers") || pathname.startsWith("/bundles") || pathname.startsWith("/vouchers") || pathname.startsWith("/debts") || pathname.startsWith("/settings") || pathname.startsWith("/invoices") || pathname.startsWith("/stock-count") || pathname.startsWith("/tiers") || pathname.startsWith("/price-lists")) return role === "owner" || role === "manager";
   return true;
 }
 

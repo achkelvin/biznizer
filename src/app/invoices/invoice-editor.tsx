@@ -10,12 +10,15 @@ import type { CatalogProduct } from "@/lib/catalog/types";
 import { getCustomers, type Customer } from "@/lib/customers/repository";
 import { addDays, canEditDocument, documentTotals, getInvoice, saveInvoice, type DiscountKind, type DocumentKind } from "@/lib/invoices/repository";
 import { text, useLocale, type Text } from "@/lib/locale";
+import { getPriceLevels, levelPrice, type PriceLevel } from "@/lib/price-lists/repository";
+import { customerPriceLevelId, getTiers, memberDiscountPct, tierOf, type CustomerTier } from "@/lib/tiers/repository";
 import { localDateKey } from "@/lib/reports/summary";
 import { DEFAULT_SETTINGS, getStoreSettings, type StoreSettings } from "@/lib/settings/repository";
 import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
 
 type LineForm = { key: string; productId: string; quantity: string; unitPrice: string };
-type Form = { kind: DocumentKind; customerId: string; issuedOn: string; dueOn: string; discountKind: DiscountKind; discountValue: string; notes: string; lines: LineForm[] };
+// priceLevelId only helps fill in prices ("" for normal prices); it is not saved on the document.
+type Form = { kind: DocumentKind; customerId: string; issuedOn: string; dueOn: string; discountKind: DiscountKind; discountValue: string; notes: string; priceLevelId: string; lines: LineForm[] };
 
 const newLine = (): LineForm => ({ key: crypto.randomUUID(), productId: "", quantity: "1", unitPrice: "" });
 
@@ -27,6 +30,8 @@ export function InvoiceEditor({ invoiceId }: { invoiceId: string | null }) {
   const [loaded, setLoaded] = useState(false);
   const [products, setProducts] = useState<CatalogProduct[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [tiers, setTiers] = useState<CustomerTier[]>([]);
+  const [priceLevels, setPriceLevels] = useState<PriceLevel[]>([]);
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
   const [form, setForm] = useState<Form | null>(null);
   const [number, setNumber] = useState<string | null>(null);
@@ -45,10 +50,12 @@ export function InvoiceEditor({ invoiceId }: { invoiceId: string | null }) {
   useEffect(() => {
     const task = window.setTimeout(async () => {
       try {
-        const [currentRole, catalog, customerRows, storeSettings, existing] = await Promise.all([getCurrentUserRole(), refreshCatalog(), getCustomers(), getStoreSettings(), invoiceId ? getInvoice(invoiceId) : Promise.resolve(null)]);
+        const [currentRole, catalog, customerRows, storeSettings, existing, tierRows, levelRows] = await Promise.all([getCurrentUserRole(), refreshCatalog(), getCustomers(), getStoreSettings(), invoiceId ? getInvoice(invoiceId) : Promise.resolve(null), getTiers(), getPriceLevels()]);
         setRole(currentRole);
         setProducts(catalog);
         setCustomers(customerRows);
+        setTiers(tierRows);
+        setPriceLevels(levelRows);
         setSettings(storeSettings);
         const toMoney = toInput.current;
         if (invoiceId) {
@@ -69,12 +76,14 @@ export function InvoiceEditor({ invoiceId }: { invoiceId: string | null }) {
             discountKind: existing.discountKind,
             discountValue: existing.discountValue ? (existing.discountKind === "percent" ? String(existing.discountValue) : toMoney(existing.discountValue)) : "",
             notes: existing.notes,
+            // New lines are priced at the customer's price list; the saved lines keep their prices.
+            priceLevelId: customerPriceLevelId(customerRows.find((row) => row.id === existing.customerId), tierRows) ?? "",
             lines: existing.items.map((line) => ({ key: crypto.randomUUID(), productId: line.productId ?? "", quantity: String(line.quantity), unitPrice: toMoney(line.unitPrice) })),
           });
         } else {
           const kind: DocumentKind = new URLSearchParams(window.location.search).get("kind") === "quote" ? "quote" : "invoice";
           const today = localDateKey(new Date());
-          setForm({ kind, customerId: "", issuedOn: today, dueOn: addDays(today, storeSettings.invoiceDueDays), discountKind: "percent", discountValue: "", notes: storeSettings.invoiceNotes, lines: [newLine()] });
+          setForm({ kind, customerId: "", issuedOn: today, dueOn: addDays(today, storeSettings.invoiceDueDays), discountKind: "percent", discountValue: "", notes: storeSettings.invoiceNotes, priceLevelId: "", lines: [newLine()] });
         }
       } catch (error) {
         setStatus(error instanceof Error ? text(error.message) : text("Could not load the form.", "Gagal memuat formulir."));
@@ -99,16 +108,33 @@ export function InvoiceEditor({ invoiceId }: { invoiceId: string | null }) {
   const removeLine = (key: string) => setForm((current) => (current ? { ...current, lines: current.lines.filter((line) => line.key !== key) } : current));
   const addLine = () => setForm((current) => (current ? { ...current, lines: [...current.lines, newLine()] } : current));
 
+  const priceLevel = priceLevels.find((level) => level.id === form.priceLevelId) ?? null;
+
   function chooseProduct(key: string, productId: string) {
     const product = products.find((row) => row.id === productId);
-    updateLine(key, { productId, unitPrice: product ? money(product.price) : "" });
+    updateLine(key, { productId, unitPrice: product ? money(levelPrice(product, priceLevel)) : "" });
+  }
+
+  /** Fills every line in with its price on a price list ("" for normal prices). */
+  function applyPriceLevel(levelId: string) {
+    const level = priceLevels.find((row) => row.id === levelId) ?? null;
+    setForm((current) => (current ? {
+      ...current,
+      priceLevelId: levelId,
+      lines: current.lines.map((line) => {
+        const product = products.find((row) => row.id === line.productId);
+        return product ? { ...line, unitPrice: money(levelPrice(product, level)) } : line;
+      }),
+    } : current));
   }
 
   function chooseCustomer(customerId: string) {
     const customer = customers.find((row) => row.id === customerId);
+    const pct = memberDiscountPct(customer, tiers);
     // A member's usual discount is filled in, unless a discount was already typed.
-    if (customer && customer.discountPct > 0 && form && !form.discountValue) update({ customerId, discountKind: "percent", discountValue: String(customer.discountPct) });
+    if (customer && pct > 0 && form && !form.discountValue) update({ customerId, discountKind: "percent", discountValue: String(pct) });
     else update({ customerId });
+    applyPriceLevel(customerPriceLevelId(customer, tiers) ?? "");
   }
 
   const toRupiah = (value: string) => (value === "" ? 0 : Math.round(parseInput(value)));
@@ -157,7 +183,11 @@ export function InvoiceEditor({ invoiceId }: { invoiceId: string | null }) {
               {isQuote ? t("For", "Untuk") : t("Bill to", "Ditagihkan ke")}
               <select className="input-field" required value={form.customerId} onChange={(event) => chooseCustomer(event.target.value)}>
                 <option value="">{t("Choose a customer", "Pilih pelanggan")}</option>
-                {customers.map((row) => <option key={row.id} value={row.id}>{row.name}{row.discountPct > 0 ? ` (${t("member", "member")} ${row.discountPct}%)` : ""}</option>)}
+                {customers.map((row) => {
+                  const pct = memberDiscountPct(row, tiers);
+                  const tier = tierOf(row, tiers);
+                  return <option key={row.id} value={row.id}>{row.name}{tier || pct > 0 ? ` (${tier ? tier.name : t("member", "member")}${pct > 0 ? ` ${pct}%` : ""})` : ""}</option>;
+                })}
               </select>
               {customers.length === 0 ? <span className="mt-1 block text-xs font-normal text-muted">{t("No customers yet.", "Belum ada pelanggan.")} <Link className="font-semibold text-brand-strong underline-offset-2 hover:underline" href="/customers">{t("Add one first", "Tambahkan dulu")}</Link></span> : customer?.phone ? <span className="mt-1 block text-xs font-normal text-muted">{customer.phone}</span> : null}
             </label>
@@ -173,6 +203,15 @@ export function InvoiceEditor({ invoiceId }: { invoiceId: string | null }) {
 
           <fieldset>
             <legend className="text-sm font-semibold text-ink">{t("Items", "Barang")}</legend>
+            {priceLevels.length > 0 ? (
+              <label className="mt-2 flex w-fit items-center gap-2 text-xs font-semibold text-muted">
+                {t("Prices", "Harga")}
+                <select className="field px-2 py-1.5 text-sm font-normal text-ink outline-none" value={form.priceLevelId} onChange={(event) => applyPriceLevel(event.target.value)}>
+                  <option value="">{t("Normal prices", "Harga normal")}</option>
+                  {priceLevels.map((level) => <option key={level.id} value={level.id}>{level.name}</option>)}
+                </select>
+              </label>
+            ) : null}
             <div className="mt-2 hidden grid-cols-[minmax(0,1fr)_80px_140px_120px_36px] gap-2 px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-subtle sm:grid">
               <span>{t("Product", "Produk")}</span>
               <span>{t("Qty", "Jml")}</span>

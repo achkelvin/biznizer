@@ -1,5 +1,5 @@
-// Customers and their member discount. Visit counts and spend are worked out from sales,
-// so they can never drift from what was actually sold.
+// Customers, their member discount and their tier (see src/lib/tiers/repository.ts). Visit
+// counts and spend are worked out from sales, so they can never drift from what was actually sold.
 
 import { demoCreateCustomer, demoDeleteCustomer, demoGetCustomers, demoGetCustomerSales, demoGetLoyaltySettings, demoSaveLoyaltySettings, demoUpdateCustomer } from "@/lib/demo/store";
 import { getStoreId, isAuthDisabled } from "@/lib/env";
@@ -10,35 +10,37 @@ export type Customer = {
   name: string;
   phone: string;
   notes: string;
-  /** Member discount taken off the whole sale, 0 to 100. 0 means a regular customer. */
+  /** The customer's own member discount, 0 to 100. Their tier's discount is used instead when it is bigger. */
   discountPct: number;
+  /** The customer tier, or null. */
+  tierId: string | null;
   /** Loyalty points balance. Only sales change it: earned on each sale, spent as a discount. */
   points: number;
 };
 
-export type CustomerInput = Pick<Customer, "name" | "phone" | "notes" | "discountPct">;
+export type CustomerInput = Pick<Customer, "name" | "phone" | "notes" | "discountPct"> & { tierId?: string | null };
 
 export type CustomerStats = { visits: number; spent: number; discounts: number; lastVisit: string | null };
 
 /** The sale fields customer stats need. */
 export type CustomerSale = { customerId: string; total: number; discount: number; createdAt: string };
 
-type CustomerRow = { id: string; name: string; phone: string; notes: string; discount_pct: number | string; points: number | null };
+type CustomerRow = { id: string; name: string; phone: string; notes: string; discount_pct: number | string; points: number | null; tier_id: string | null };
 
 function validate(input: CustomerInput) {
   if (!input.name.trim()) throw new Error("Enter the customer's name.");
   if (!(input.discountPct >= 0 && input.discountPct <= 100)) throw new Error("The discount must be between 0 and 100%.");
 }
 
-const clean = (input: CustomerInput): CustomerInput => ({ name: input.name.trim(), phone: input.phone.trim(), notes: input.notes.trim(), discountPct: input.discountPct });
+const clean = (input: CustomerInput): CustomerInput & { tierId: string | null } => ({ name: input.name.trim(), phone: input.phone.trim(), notes: input.notes.trim(), discountPct: input.discountPct, tierId: input.tierId || null });
 
 export async function getCustomers(): Promise<Customer[]> {
   if (isAuthDisabled()) return demoGetCustomers();
   const storeId = getStoreId();
   if (!storeId) return [];
-  const { data, error } = await createClient().from("customers").select("id, name, phone, notes, discount_pct, points").eq("store_id", storeId).order("name");
+  const { data, error } = await createClient().from("customers").select("id, name, phone, notes, discount_pct, points, tier_id").eq("store_id", storeId).order("name");
   if (error) throw error;
-  return (data as CustomerRow[]).map((row) => ({ id: row.id, name: row.name, phone: row.phone, notes: row.notes, discountPct: Number(row.discount_pct), points: Number(row.points ?? 0) }));
+  return (data as CustomerRow[]).map((row) => ({ id: row.id, name: row.name, phone: row.phone, notes: row.notes, discountPct: Number(row.discount_pct), points: Number(row.points ?? 0), tierId: row.tier_id ?? null }));
 }
 
 /** Adds a customer and returns it, so the POS can select a customer it just added. */
@@ -48,7 +50,7 @@ export async function createCustomer(input: CustomerInput): Promise<Customer> {
   const storeId = getStoreId();
   if (!storeId) throw new Error("Configure a valid store before adding customers.");
   const values = clean(input);
-  const { data, error } = await createClient().from("customers").insert({ store_id: storeId, name: values.name, phone: values.phone, notes: values.notes, discount_pct: values.discountPct }).select("id").single();
+  const { data, error } = await createClient().from("customers").insert({ store_id: storeId, name: values.name, phone: values.phone, notes: values.notes, discount_pct: values.discountPct, tier_id: values.tierId }).select("id").single();
   if (error) throw error;
   return { id: data.id, ...values, points: 0 };
 }
@@ -59,7 +61,7 @@ export async function updateCustomer(customerId: string, input: CustomerInput) {
   const storeId = getStoreId();
   if (!storeId) throw new Error("Configure a valid store before editing customers.");
   const values = clean(input);
-  const { error } = await createClient().from("customers").update({ name: values.name, phone: values.phone, notes: values.notes, discount_pct: values.discountPct }).eq("store_id", storeId).eq("id", customerId);
+  const { error } = await createClient().from("customers").update({ name: values.name, phone: values.phone, notes: values.notes, discount_pct: values.discountPct, tier_id: values.tierId }).eq("store_id", storeId).eq("id", customerId);
   if (error) throw error;
 }
 

@@ -5,16 +5,18 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { AppNav } from "@/components/top-nav";
 import { createCustomer, DEFAULT_LOYALTY, deleteCustomer, getCustomers, getCustomerStats, getLoyaltySettings, saveLoyaltySettings, updateCustomer, type Customer, type CustomerStats, type LoyaltySettings } from "@/lib/customers/repository";
 import { text, useLocale, type Text } from "@/lib/locale";
+import { getTiers, memberDiscountPct, tierOf, tierToReach, type CustomerTier } from "@/lib/tiers/repository";
 import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
 
 const rowActionClass = "rounded-lg px-2.5 py-1.5 text-xs font-semibold transition";
-const emptyForm = { name: "", phone: "", notes: "", discountPct: "" };
+const emptyForm = { name: "", phone: "", notes: "", discountPct: "", tierId: "" };
 
 export default function CustomersPage() {
   const { currency, formatMoney, formatDate, convertInput, parseInput, t, tx } = useLocale();
   const [role, setRole] = useState<StoreRole | null>(null);
   const [roleLoaded, setRoleLoaded] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [tiers, setTiers] = useState<CustomerTier[]>([]);
   const [stats, setStats] = useState<Map<string, CustomerStats>>(new Map());
   const [search, setSearch] = useState("");
   const [form, setForm] = useState(emptyForm);
@@ -30,9 +32,10 @@ export default function CustomersPage() {
 
   const load = useCallback(async (message?: Text) => {
     try {
-      const [currentRole, rows, statRows, loyaltyRow] = await Promise.all([getCurrentUserRole(), getCustomers(), getCustomerStats(), getLoyaltySettings()]);
+      const [currentRole, rows, statRows, loyaltyRow, tierRows] = await Promise.all([getCurrentUserRole(), getCustomers(), getCustomerStats(), getLoyaltySettings(), getTiers()]);
       setRole(currentRole);
       setCustomers(rows);
+      setTiers(tierRows);
       setStats(statRows);
       setLoyalty(loyaltyRow);
       setStatus(message ?? text(`${rows.length} customers`, `${rows.length} pelanggan`));
@@ -55,7 +58,7 @@ export default function CustomersPage() {
     return [...rows].sort((left, right) => (stats.get(right.id)?.spent ?? 0) - (stats.get(left.id)?.spent ?? 0) || left.name.localeCompare(right.name));
   }, [customers, search, stats]);
 
-  const members = customers.filter((customer) => customer.discountPct > 0).length;
+  const members = customers.filter((customer) => memberDiscountPct(customer, tiers) > 0 || tierOf(customer, tiers)).length;
 
   const shownMoney = (idrValue: number, digits: number) => String(Number(convertInput(idrValue).toFixed(currency === "IDR" ? 0 : digits)));
   const loyaltyForm = {
@@ -91,7 +94,7 @@ export default function CustomersPage() {
   function startEdit(customer: Customer) {
     setConfirmingDelete(null);
     setEditingId(customer.id);
-    setForm({ name: customer.name, phone: customer.phone, notes: customer.notes, discountPct: customer.discountPct ? String(customer.discountPct) : "" });
+    setForm({ name: customer.name, phone: customer.phone, notes: customer.notes, discountPct: customer.discountPct ? String(customer.discountPct) : "", tierId: customer.tierId ?? "" });
   }
 
   function cancelEdit() {
@@ -101,12 +104,17 @@ export default function CustomersPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const input = { name: form.name, phone: form.phone, notes: form.notes, discountPct: Number(form.discountPct) || 0 };
+    const input = { name: form.name, phone: form.phone, notes: form.notes, discountPct: Number(form.discountPct) || 0, tierId: form.tierId || null };
     const name = input.name.trim();
     const saved = editingId
       ? await run(text("Saving customer...", "Menyimpan pelanggan..."), text(`${name} updated`, `${name} diperbarui`), () => updateCustomer(editingId, input))
       : await run(text("Adding customer...", "Menambah pelanggan..."), text(`${name} added`, `${name} ditambahkan`), () => createCustomer(input));
     if (saved) cancelEdit();
+  }
+
+  /** Puts a customer in the tier their spending has reached. */
+  async function moveUp(customer: Customer, tier: CustomerTier) {
+    await run(text(`Moving ${customer.name} up...`, `Menaikkan ${customer.name}...`), text(`${customer.name} is now ${tier.name}`, `${customer.name} sekarang ${tier.name}`), () => updateCustomer(customer.id, { name: customer.name, phone: customer.phone, notes: customer.notes, discountPct: customer.discountPct, tierId: tier.id }));
   }
 
   async function handleDelete(customer: Customer) {
@@ -147,11 +155,15 @@ export default function CustomersPage() {
               </div>
               {shown.length === 0 ? <p className="p-8 text-sm text-muted">{search ? t("No customer matches that search.", "Tidak ada pelanggan yang cocok.") : t("No customers yet. Add one here or from the POS.", "Belum ada pelanggan. Tambahkan di sini atau dari kasir.")}</p> : shown.map((customer) => {
                 const row = stats.get(customer.id);
+                const tier = tierOf(customer, tiers);
+                const pct = memberDiscountPct(customer, tiers);
+                const reach = tierToReach(customer, row?.spent ?? 0, tiers);
                 return (
                   <div className={`grid grid-cols-[minmax(150px,1fr)_70px_70px_110px_110px_130px] items-center gap-3 border-b border-ink/10 px-5 py-4 last:border-0 ${editingId === customer.id ? "bg-white/70" : ""}`} key={customer.id}>
                     <div className="min-w-0">
-                      <p className="font-semibold leading-snug text-ink">{customer.name}{customer.discountPct > 0 ? <span className="ml-2 rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-semibold text-success">{t(`Member ${customer.discountPct}%`, `Member ${customer.discountPct}%`)}</span> : null}</p>
+                      <p className="font-semibold leading-snug text-ink">{customer.name}{tier || pct > 0 ? <span className="ml-2 rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-semibold text-success">{tier ? tier.name : "Member"}{pct > 0 ? ` ${pct}%` : ""}</span> : null}</p>
                       <p className="mt-1 truncate text-xs text-muted">{[customer.phone, customer.notes].filter(Boolean).join(" · ") || "—"}</p>
+                      {reach ? <p className="mt-1 text-xs font-semibold text-gold">{t(`Spent enough for ${reach.name}.`, `Belanja sudah cukup untuk ${reach.name}.`)} <button className="rounded-md px-1 underline underline-offset-2 hover:bg-white/70 disabled:opacity-50" disabled={isSaving} onClick={() => void moveUp(customer, reach)} type="button">{t("Move up", "Naikkan")}</button></p> : null}
                     </div>
                     <span className="text-right text-sm font-semibold">{customer.points}</span>
                     <span className="text-right text-sm">{row?.visits ?? 0}</span>
@@ -180,7 +192,7 @@ export default function CustomersPage() {
         <div className="space-y-6 xl:sticky xl:top-24 xl:h-fit">
         <form className="surface p-5 sm:p-6" onSubmit={(event) => void handleSubmit(event)}>
           <h2 className="text-xl font-semibold text-ink">{editingId ? t("Edit customer", "Ubah pelanggan") : t("Add customer", "Tambah pelanggan")}</h2>
-          <p className="mt-2 text-sm leading-6 text-muted">{t("Give a member discount to take a percentage off every sale they make at the POS.", "Beri diskon member untuk memotong persentase dari setiap belanja mereka di kasir.")}</p>
+          <p className="mt-2 text-sm leading-6 text-muted">{t("Put a customer in a tier, or give them their own discount, to take a percentage off every sale they make.", "Masukkan pelanggan ke tier, atau beri diskon sendiri, untuk memotong persentase dari setiap belanjanya.")}</p>
           <div className="mt-6 space-y-4">
             <label className="block text-sm font-semibold text-ink">
               {t("Name", "Nama")}
@@ -192,10 +204,18 @@ export default function CustomersPage() {
                 <input className="input-field" inputMode="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
               </label>
               <label className="block text-sm font-semibold text-ink">
-                {t("Member discount", "Diskon member")} (%)
+                {t("Own discount", "Diskon sendiri")} (%)
                 <input className="input-field" max="100" min="0" placeholder="0" step="0.5" type="number" value={form.discountPct} onChange={(event) => setForm({ ...form, discountPct: event.target.value })} />
               </label>
             </div>
+            <label className="block text-sm font-semibold text-ink">
+              {t("Tier", "Tier")}
+              <select className="input-field" value={form.tierId} onChange={(event) => setForm({ ...form, tierId: event.target.value })}>
+                <option value="">{t("No tier", "Tanpa tier")}</option>
+                {tiers.map((row) => <option key={row.id} value={row.id}>{row.name}{row.discountPct > 0 ? ` · ${row.discountPct}%` : ""}{row.active ? "" : ` (${t("switched off", "nonaktif")})`}</option>)}
+              </select>
+              <span className="mt-1 block text-xs font-normal leading-5 text-muted">{tiers.length === 0 ? t("No tiers yet. Set them up on the Customer tiers page.", "Belum ada tier. Atur di halaman Tier pelanggan.") : t("The bigger of the tier's discount and the customer's own discount is used. A tier can also give a price list.", "Dipakai diskon yang lebih besar antara diskon tier dan diskon sendiri. Tier juga bisa memberi daftar harga.")}</span>
+            </label>
             <label className="block text-sm font-semibold text-ink">
               {t("Notes", "Catatan")}
               <textarea className="input-field min-h-24 resize-none" placeholder={t("e.g. favourite scents, birthday", "mis. aroma favorit, ulang tahun")} value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />

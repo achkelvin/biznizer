@@ -49,7 +49,15 @@ export type CartLine = {
 };
 
 /** A sale put aside at the POS to finish later. Kept in this browser only. */
-export type HeldSale = { id: string; label: string; createdAt: string; cart: CartLine[]; customerId: string };
+export type HeldSale = {
+  id: string;
+  label: string;
+  createdAt: string;
+  cart: CartLine[];
+  customerId: string;
+  /** The price list the cart was priced at. Missing or "" means normal prices. */
+  priceLevelId?: string;
+};
 
 /** Money is stored in whole rupiah. */
 const roundMoney = (value: number) => Math.round(value);

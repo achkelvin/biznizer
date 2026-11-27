@@ -9,6 +9,8 @@ import { getCachedCatalog, refreshCatalog } from "@/lib/catalog/repository";
 import type { CatalogProduct } from "@/lib/catalog/types";
 import { createCustomer, DEFAULT_LOYALTY, getCustomers, getLoyaltySettings, maxRedeemable, pointsEarned, type Customer, type LoyaltySettings } from "@/lib/customers/repository";
 import { offlineDatabase } from "@/lib/offline/database";
+import { getPriceLevels, levelPrice, type PriceLevel } from "@/lib/price-lists/repository";
+import { customerPriceLevelId, getTiers, memberDiscountPct, tierOf, type CustomerTier } from "@/lib/tiers/repository";
 import { localDateKey } from "@/lib/reports/summary";
 import { cartTotals, PAYMENT_METHODS, recordSale, toSalePayload, type CartLine, type HeldSale, type PaymentMethod } from "@/lib/sales/repository";
 import { DEFAULT_SETTINGS, findVoucher, getStoreSettings, getVouchers, voucherProblem, type StoreSettings, type Voucher, type VoucherProblem } from "@/lib/settings/repository";
@@ -35,6 +37,10 @@ export default function PointOfSale() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [customerId, setCustomerId] = useState("");
+  const [tiers, setTiers] = useState<CustomerTier[]>([]);
+  const [priceLevels, setPriceLevels] = useState<PriceLevel[]>([]);
+  // The price list the cart is priced at, "" for normal prices. It follows the customer's tier.
+  const [priceLevelId, setPriceLevelId] = useState("");
   const [newCustomer, setNewCustomer] = useState<{ name: string; phone: string } | null>(null);
   const [loyalty, setLoyalty] = useState<LoyaltySettings>(DEFAULT_LOYALTY);
   const [pointsInput, setPointsInput] = useState("");
@@ -118,7 +124,7 @@ export default function PointOfSale() {
     };
     // Bundles and customers are extras: if they cannot load (offline), the till still sells products.
     const loadExtras = async () => {
-      const [bundleRows, customerRows, loyaltyRow, settingsRow, voucherRows, shiftRow, heldRows] = await Promise.allSettled([getBundles(), getCustomers(), getLoyaltySettings(), getStoreSettings(), getVouchers(), getOpenShift(), offlineDatabase.heldSales.orderBy("createdAt").toArray()]);
+      const [bundleRows, customerRows, loyaltyRow, settingsRow, voucherRows, shiftRow, heldRows, tierRows, levelRows] = await Promise.allSettled([getBundles(), getCustomers(), getLoyaltySettings(), getStoreSettings(), getVouchers(), getOpenShift(), offlineDatabase.heldSales.orderBy("createdAt").toArray(), getTiers(), getPriceLevels()]);
       if (bundleRows.status === "fulfilled") setBundles(bundleRows.value.filter((bundle) => bundle.active));
       if (customerRows.status === "fulfilled") setCustomers(customerRows.value);
       if (loyaltyRow.status === "fulfilled") setLoyalty(loyaltyRow.value);
@@ -126,6 +132,8 @@ export default function PointOfSale() {
       if (voucherRows.status === "fulfilled") setVouchers(voucherRows.value);
       if (shiftRow.status === "fulfilled") setOpenShift(shiftRow.value);
       if (heldRows.status === "fulfilled") setHeld(heldRows.value);
+      if (tierRows.status === "fulfilled") setTiers(tierRows.value);
+      if (levelRows.status === "fulfilled") setPriceLevels(levelRows.value);
     };
 
     updateConnection();
@@ -148,11 +156,15 @@ export default function PointOfSale() {
   }, [refreshQueuedCount, syncPendingSales]);
 
   const customer = customers.find((row) => row.id === customerId) ?? null;
+  // The bigger of the customer's own discount and their tier's.
+  const memberPct = memberDiscountPct(customer, tiers);
+  const memberTier = tierOf(customer, tiers);
+  const priceLevel = priceLevels.find((level) => level.id === priceLevelId) ?? null;
   const subtotal = cart.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
   const appliedVoucher = appliedCode ? findVoucher(vouchers, appliedCode) : undefined;
   const voucherIssue = appliedCode ? voucherProblem(appliedVoucher, subtotal, localDateKey(new Date())) : null;
   const activeVoucher = appliedCode && !voucherIssue ? appliedVoucher : undefined;
-  const checkout = { discountPct: customer?.discountPct ?? 0, voucher: activeVoucher ? { kind: activeVoucher.kind, value: activeVoucher.value } : null, taxPct: settings.taxPct, roundingStep: settings.roundingStep };
+  const checkout = { discountPct: memberPct, voucher: activeVoucher ? { kind: activeVoucher.kind, value: activeVoucher.value } : null, taxPct: settings.taxPct, roundingStep: settings.roundingStep };
   const beforePoints = cartTotals(cart, checkout);
   // Points the cashier asked to use, limited to the balance and to what is left before tax.
   const maxPoints = customer ? maxRedeemable(beforePoints.subtotal - beforePoints.discount, customer.points, loyalty) : 0;
@@ -185,7 +197,7 @@ export default function PointOfSale() {
       if (inCart(product.id, current) >= product.stock) return current;
       const existing = current.find((line) => line.productId === product.id && !line.bundleKey);
       if (existing) return current.map((line) => (line === existing ? { ...line, quantity: line.quantity + 1 } : line));
-      return [...current, { key: crypto.randomUUID(), productId: product.id, name: product.name, quantity: 1, unitPrice: product.price }];
+      return [...current, { key: crypto.randomUUID(), productId: product.id, name: product.name, quantity: 1, unitPrice: levelPrice(product, priceLevel) }];
     });
   }
 
@@ -215,13 +227,31 @@ export default function PointOfSale() {
 
   const removeGroup = (key: string) => setCart((current) => current.filter((line) => (line.bundleKey ?? line.key) !== key));
 
+  /** Prices the cart at a price list ("" for normal prices). Bundles keep their bundle price. */
+  function applyPriceLevel(levelId: string) {
+    const level = priceLevels.find((row) => row.id === levelId) ?? null;
+    setPriceLevelId(levelId);
+    setCart((current) => current.map((line) => {
+      if (line.bundleKey) return line;
+      const product = products.find((row) => row.id === line.productId);
+      return product ? { ...line, unitPrice: levelPrice(product, level) } : line;
+    }));
+  }
+
+  /** Picks the customer, and the price list of their tier. */
+  function chooseCustomer(id: string, list: Customer[] = customers) {
+    setCustomerId(id);
+    setPointsInput("");
+    applyPriceLevel(customerPriceLevelId(list.find((row) => row.id === id), tiers) ?? "");
+  }
+
   async function addCustomer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!newCustomer) return;
     try {
       const created = await createCustomer({ name: newCustomer.name, phone: newCustomer.phone, notes: "", discountPct: 0 });
       setCustomers((current) => [...current, created].sort((left, right) => left.name.localeCompare(right.name)));
-      setCustomerId(created.id);
+      chooseCustomer(created.id, [...customers, created]);
       setNewCustomer(null);
     } catch (error) {
       setSaleStatus(error instanceof Error ? text(error.message) : text("Could not add the customer.", "Gagal menambah pelanggan."));
@@ -242,7 +272,7 @@ export default function PointOfSale() {
 
     setLastSaleId(null);
     const payload = toSalePayload(crypto.randomUUID(), cart, paymentMethod, {
-      customer,
+      customer: customer ? { id: customer.id, discountPct: memberPct } : null,
       points: { redeemed: pointsToUse, pointValue: loyalty.pointValue },
       voucher: activeVoucher ? { code: activeVoucher.code, kind: activeVoucher.kind, value: activeVoucher.value } : null,
       taxPct: settings.taxPct,
@@ -285,6 +315,7 @@ export default function PointOfSale() {
     }
     setCart([]);
     setCustomerId("");
+    setPriceLevelId("");
     setPointsInput("");
     setVoucherInput("");
     setAppliedCode("");
@@ -297,11 +328,12 @@ export default function PointOfSale() {
   /** Puts the current sale aside (on this device) so the till is free for the next customer. */
   async function holdSale() {
     if (cart.length === 0) return;
-    const sale: HeldSale = { id: crypto.randomUUID(), label: customer?.name ?? t(`Sale ${held.length + 1}`, `Penjualan ${held.length + 1}`), createdAt: new Date().toISOString(), cart, customerId };
+    const sale: HeldSale = { id: crypto.randomUUID(), label: customer?.name ?? t(`Sale ${held.length + 1}`, `Penjualan ${held.length + 1}`), createdAt: new Date().toISOString(), cart, customerId, priceLevelId };
     await offlineDatabase.heldSales.put(sale);
     setHeld((current) => [...current, sale]);
     setCart([]);
     setCustomerId("");
+    setPriceLevelId("");
     setPointsInput("");
     setSaleStatus(text(`Sale put aside as ${sale.label}`, `Penjualan disimpan sebagai ${sale.label}`));
   }
@@ -312,6 +344,7 @@ export default function PointOfSale() {
     setHeld((current) => current.filter((row) => row.id !== sale.id));
     setCart(sale.cart);
     setCustomerId(sale.customerId);
+    setPriceLevelId(sale.priceLevelId ?? "");
     setSaleStatus(null);
   }
 
@@ -398,7 +431,7 @@ export default function PointOfSale() {
                 <p className="mt-4 text-[11px] font-bold uppercase tracking-[0.2em] text-subtle">{product.category === "Uncategorized" ? t("Uncategorized", "Tanpa kategori") : product.category}</p>
                 <div className="mt-2 flex items-center justify-between gap-4">
                   <span className="font-semibold text-ink">{product.name}</span>
-                  <span className="text-sm font-medium text-ink">{formatMoney(product.price)}</span>
+                  <span className="text-right text-sm font-medium text-ink">{formatMoney(levelPrice(product, priceLevel))}{levelPrice(product, priceLevel) !== product.price ? <span className="block text-xs font-normal text-muted line-through">{formatMoney(product.price)}</span> : null}</span>
                 </div>
                 <p className="mt-2 text-xs text-muted">{product.stock === 0 ? t("Out of stock", "Stok habis") : t(`${product.stock} in stock`, `Stok ${product.stock}`)} · {product.sku}</p>
               </button>
@@ -447,14 +480,27 @@ export default function PointOfSale() {
               </form>
             ) : (
               <div className="mt-2 flex gap-2">
-                <select className="field min-w-0 flex-1 px-3 py-2 text-sm outline-none" id="pos-customer" value={customerId} onChange={(event) => { setCustomerId(event.target.value); setPointsInput(""); }}>
+                <select className="field min-w-0 flex-1 px-3 py-2 text-sm outline-none" id="pos-customer" value={customerId} onChange={(event) => chooseCustomer(event.target.value)}>
                   <option value="">{t("Walk-in customer", "Pelanggan umum")}</option>
-                  {customers.map((row) => <option key={row.id} value={row.id}>{row.name}{row.discountPct > 0 ? ` · ${t("member", "member")} ${row.discountPct}%` : ""}</option>)}
+                  {customers.map((row) => {
+                    const pct = memberDiscountPct(row, tiers);
+                    const tier = tierOf(row, tiers);
+                    return <option key={row.id} value={row.id}>{row.name}{tier ? ` · ${tier.name}` : pct > 0 ? ` · ${t("member", "member")}` : ""}{pct > 0 ? ` ${pct}%` : ""}</option>;
+                  })}
                 </select>
                 <button aria-label={t("Add a new customer", "Tambah pelanggan baru")} className="secondary-btn px-3 py-2 text-sm" onClick={() => setNewCustomer({ name: "", phone: "" })} type="button">+</button>
               </div>
             )}
-            {customer && customer.discountPct > 0 ? <p className="mt-2 text-xs font-semibold text-success">{t(`Member discount ${customer.discountPct}% applied`, `Diskon member ${customer.discountPct}% diterapkan`)}</p> : null}
+            {customer && (memberPct > 0 || memberTier) ? <p className="mt-2 text-xs font-semibold text-success">{memberTier ? t(`${memberTier.name} tier`, `Tier ${memberTier.name}`) : null}{memberTier && memberPct > 0 ? " · " : null}{memberPct > 0 ? (memberTier ? t(`member discount ${memberPct}%`, `diskon member ${memberPct}%`) : t(`Member discount ${memberPct}% applied`, `Diskon member ${memberPct}% diterapkan`)) : null}</p> : null}
+            {priceLevels.length > 0 ? (
+              <label className="mt-3 flex items-center gap-2 text-xs font-semibold text-muted">
+                {t("Prices", "Harga")}
+                <select className="field min-w-0 flex-1 px-2 py-1.5 text-sm font-normal text-ink outline-none" value={priceLevelId} onChange={(event) => applyPriceLevel(event.target.value)}>
+                  <option value="">{t("Normal prices", "Harga normal")}</option>
+                  {priceLevels.map((level) => <option key={level.id} value={level.id}>{level.name}</option>)}
+                </select>
+              </label>
+            ) : null}
             {customer && loyalty.enabled ? (
               <div className="mt-3 rounded-xl bg-white/50 p-3 text-xs">
                 <p className="text-muted">{t(`${customer.points} points, worth ${formatMoney(customer.points * loyalty.pointValue)}`, `${customer.points} poin, senilai ${formatMoney(customer.points * loyalty.pointValue)}`)}</p>
@@ -516,7 +562,7 @@ export default function PointOfSale() {
 
             <div className="mb-2 mt-4 space-y-1 text-sm text-muted">
               {totals.discount > 0 || totals.tax > 0 || totals.rounding !== 0 ? <div className="flex justify-between"><span>{t("Subtotal", "Subtotal")}</span><span>{formatMoney(totals.subtotal)}</span></div> : null}
-              {totals.memberDiscount > 0 ? <div className="flex justify-between text-success"><span>{t("Member discount", "Diskon member")} ({customer?.discountPct}%)</span><span>−{formatMoney(totals.memberDiscount)}</span></div> : null}
+              {totals.memberDiscount > 0 ? <div className="flex justify-between text-success"><span>{memberTier ? memberTier.name : t("Member discount", "Diskon member")} ({memberPct}%)</span><span>−{formatMoney(totals.memberDiscount)}</span></div> : null}
               {totals.voucherDiscount > 0 ? <div className="flex justify-between text-success"><span>{t("Voucher", "Voucher")} {activeVoucher?.code}</span><span>−{formatMoney(totals.voucherDiscount)}</span></div> : null}
               {totals.pointsDiscount > 0 ? <div className="flex justify-between text-success"><span>{t(`Points (${pointsToUse})`, `Poin (${pointsToUse})`)}</span><span>−{formatMoney(totals.pointsDiscount)}</span></div> : null}
               {totals.tax > 0 ? <div className="flex justify-between"><span>{t(`Tax (${settings.taxPct}%)`, `Pajak (${settings.taxPct}%)`)}</span><span>{formatMoney(totals.tax)}</span></div> : null}
