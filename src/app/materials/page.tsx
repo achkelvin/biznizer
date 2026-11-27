@@ -84,7 +84,7 @@ export default function MaterialsPage() {
   const adjustMaterial = materials.find((material) => material.id === adjust.materialId);
   const purchasePerUnit = Number(purchase.quantity) > 0 && purchase.totalPaid ? parseInput(purchase.totalPaid) / Number(purchase.quantity) : null;
 
-  async function run(working: Text, done: Text, action: () => Promise<void>) {
+  async function run(working: Text, done: Text, action: () => Promise<unknown>) {
     setIsSaving(true);
     setStatus(working);
     try {
@@ -107,9 +107,10 @@ export default function MaterialsPage() {
     const unit = purchaseMaterial?.unit ?? "";
     const done = purchase.unpaid ? text(`Purchase of ${name} recorded, bill added to Debts`, `Pembelian ${name} tercatat, tagihan masuk Utang piutang`) : text(`Purchase of ${name} recorded`, `Pembelian ${name} tercatat`);
     if (await run(text("Recording purchase...", "Mencatat pembelian..."), done, async () => {
-      await recordMaterialMovement({ materialId: purchase.materialId, quantityDelta: bought, reason: "purchase", unitCost, supplierId: purchase.supplierId || null, reference: purchase.reference });
-      // Bought on credit: the stock is in, and the bill waits on the Debts page.
-      if (purchase.unpaid) await createPayable({ supplierId: purchase.supplierId || null, description: `${name} ${bought} ${unit}${purchase.reference ? ` · ${purchase.reference}` : ""}`, amount: parseInput(purchase.totalPaid), dueOn: purchase.dueOn || null });
+      const movementId = await recordMaterialMovement({ materialId: purchase.materialId, quantityDelta: bought, reason: "purchase", unitCost, supplierId: purchase.supplierId || null, reference: purchase.reference });
+      // Bought on credit: the stock is in, and the bill waits on the Debts page. The bill points at
+      // the purchase, so the books record it as owed to the supplier instead of paid in cash.
+      if (purchase.unpaid) await createPayable({ supplierId: purchase.supplierId || null, description: `${name} ${bought} ${unit}${purchase.reference ? ` · ${purchase.reference}` : ""}`, amount: parseInput(purchase.totalPaid), dueOn: purchase.dueOn || null, materialMovementId: movementId });
     })) setPurchase(emptyPurchase);
   }
 

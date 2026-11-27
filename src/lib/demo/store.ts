@@ -20,6 +20,7 @@ import type { InventoryMovement } from "@/lib/inventory/repository";
 import { documentTotals, type DocumentKind, type Invoice, type InvoiceInput, type InvoiceLine, type InvoiceView, type QuoteStatus } from "@/lib/invoices/repository";
 import { sortLines, type StockCount, type StockCountLine } from "@/lib/stock-counts/repository";
 import type { PriceLevel } from "@/lib/price-lists/repository";
+import type { AccountingSources, ManualEntry } from "@/lib/accounting/journal";
 import { sortTiers, type CustomerTier, type TierInput } from "@/lib/tiers/repository";
 import { offlineDatabase } from "@/lib/offline/database";
 import { blendedCost, type ProductionInputs, type ProductionResults } from "@/lib/production/calculator";
@@ -319,8 +320,8 @@ export async function demoGetMaterialMovements(limit: number): Promise<MaterialM
   return db.demoMaterialMovements.orderBy("createdAt").reverse().limit(limit).toArray();
 }
 
-/** Same rules as record_material_movement in Supabase. Call inside a transaction that covers both tables. */
-async function applyMaterialMovement(input: MovementInput) {
+/** Same rules as record_material_movement in Supabase. Call inside a transaction that covers both tables. Returns the movement's id. */
+async function applyMaterialMovement(input: MovementInput): Promise<string> {
   const material = await db.demoMaterials.get(input.materialId);
   if (!material) throw new Error("Material not found.");
   if (material.stock + input.quantityDelta < 0) throw new Error(`Only ${material.stock} ${material.unit} of ${material.name} in stock.`);
@@ -331,8 +332,9 @@ async function applyMaterialMovement(input: MovementInput) {
   // Weighted average: (old stock x old average + bought x price) / new stock.
   const avgCost = isPurchase ? (material.stock * material.avgCost + input.quantityDelta * unitCost) / nextStock : material.avgCost;
   await db.demoMaterials.update(material.id, { stock: nextStock, avgCost });
+  const movementId = crypto.randomUUID();
   await db.demoMaterialMovements.put({
-    id: crypto.randomUUID(),
+    id: movementId,
     materialId: material.id,
     materialName: material.name,
     unit: material.unit,
@@ -344,10 +346,11 @@ async function applyMaterialMovement(input: MovementInput) {
     reference: input.reference?.trim() || null,
     createdAt: new Date().toISOString(),
   });
+  return movementId;
 }
 
-export async function demoRecordMaterialMovement(input: MovementInput) {
-  await db.transaction("rw", db.demoMaterials, db.demoMaterialMovements, db.demoSuppliers, () => applyMaterialMovement(input));
+export async function demoRecordMaterialMovement(input: MovementInput): Promise<string> {
+  return db.transaction("rw", db.demoMaterials, db.demoMaterialMovements, db.demoSuppliers, () => applyMaterialMovement(input));
 }
 
 export async function demoCompleteProductionBatch(batchId: string, consumptions: BatchConsumption[], receipts: BatchReceipt[]) {
@@ -956,4 +959,40 @@ export async function demoDeleteTier(tierId: string) {
       if (customer.tierId === tierId) customer.tierId = null;
     });
   });
+}
+
+// ---------- Accounting ----------
+
+/** Everything the books are built from (see src/lib/accounting/journal.ts). */
+export async function demoGetAccountingSources(): Promise<AccountingSources> {
+  await seedProducts();
+  await seedMaterials();
+  const [sales, payments, expenses, materialMovements, payables, payablePayments, capital, inventoryMovements, products, manualEntries] = await Promise.all([
+    db.demoSales.toArray(),
+    db.demoPayments.toArray(),
+    db.demoExpenses.toArray(),
+    db.demoMaterialMovements.toArray(),
+    db.demoPayables.toArray(),
+    db.demoPayablePayments.toArray(),
+    db.demoCapital.toArray(),
+    db.demoMovements.toArray(),
+    db.demoProducts.toArray(),
+    db.demoJournal.toArray(),
+  ]);
+  return { sales, payments, expenses, materialMovements, payables, payablePayments, capital, inventoryMovements, productCosts: Object.fromEntries(products.map((product) => [product.id, product.cost ?? 0])), manualEntries };
+}
+
+export async function demoGetJournalEntries(): Promise<ManualEntry[]> {
+  const rows = await db.demoJournal.toArray();
+  return rows.sort((left, right) => right.date.localeCompare(left.date) || right.createdAt.localeCompare(left.createdAt));
+}
+
+export async function demoSaveJournalEntry(input: Omit<ManualEntry, "id" | "createdAt">): Promise<string> {
+  const id = crypto.randomUUID();
+  await db.demoJournal.put({ id, ...input, createdAt: new Date().toISOString() });
+  return id;
+}
+
+export async function demoDeleteJournalEntry(entryId: string) {
+  await db.demoJournal.delete(entryId);
 }

@@ -38,6 +38,7 @@ const navGroups: NavGroup[] = [
       { href: "/", label: ["Dashboard", "Dasbor"], icon: <Icon><rect height="7" rx="1.5" width="7" x="3" y="3" /><rect height="7" rx="1.5" width="7" x="14" y="3" /><rect height="7" rx="1.5" width="7" x="3" y="14" /><rect height="7" rx="1.5" width="7" x="14" y="14" /></Icon> },
       { href: "/analytics", label: ["Analytics", "Analitik"], icon: <Icon><path d="M4 20V10M10 20V4M16 20v-7M21 20H3" /></Icon> },
       { href: "/reports", label: ["Reports", "Laporan"], roles: MANAGERS, icon: <Icon><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5M10 13h6M10 17h6" /></Icon> },
+      { href: "/accounting", label: ["Accounting", "Akuntansi"], roles: ["owner"], icon: <Icon><path d="M5 5a2 2 0 0 1 2-2h12v15H7a2 2 0 0 0-2 2z" /><path d="M5 20a2 2 0 0 0 2 1h12v-3M9 8h6M9 12h4" /></Icon> },
       { href: "/expenses", label: ["Expenses", "Biaya"], roles: MANAGERS, icon: <Icon><rect height="14" rx="2.5" width="18" x="3" y="6" /><path d="M3 10h18M7 15h4" /></Icon> },
       { href: "/debts", label: ["Debts", "Utang piutang"], roles: MANAGERS, icon: <Icon><path d="M7 7h11l-3-3M17 17H6l3 3" /></Icon> },
       { href: "/capital", label: ["Owner's capital", "Modal usaha"], roles: ["owner"], icon: <Icon><path d="M12 3v18M16 7.5c0-1.6-1.8-2.5-4-2.5s-4 .9-4 2.6c0 3.9 8 2 8 5.9 0 1.7-1.8 2.5-4 2.5s-4-.9-4-2.5" /></Icon> },

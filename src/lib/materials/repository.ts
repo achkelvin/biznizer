@@ -193,10 +193,11 @@ export async function getMaterialMovements(limit = 100): Promise<MaterialMovemen
 }
 
 /** Changes one material's stock and logs it. Purchases also update the average cost. */
-export async function recordMaterialMovement(input: MovementInput) {
+/** Changes a material's stock and logs it. Returns the id of the logged movement. */
+export async function recordMaterialMovement(input: MovementInput): Promise<string> {
   validateMovement(input);
   if (isAuthDisabled()) return demoRecordMaterialMovement(input);
-  const { error } = await createClient().rpc("record_material_movement", {
+  const { data, error } = await createClient().rpc("record_material_movement", {
     target_store_id: requireStore("changing material stock"),
     target_material_id: input.materialId,
     target_quantity_delta: input.quantityDelta,
@@ -206,4 +207,5 @@ export async function recordMaterialMovement(input: MovementInput) {
     target_reference: input.reference?.trim() || null,
   });
   if (error) throw error;
+  return data as string;
 }

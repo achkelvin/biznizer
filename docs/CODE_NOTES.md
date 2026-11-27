@@ -159,6 +159,8 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `invoices/document-badge.ts` | | The status label and colour shown for a document (Draft, Sent, Unpaid, Overdue, Paid, ...) |
 | `analytics/page.tsx` | `/analytics` | Revenue for a chosen period, a seven-day bar chart, payment mix, top receipts |
 | `reports/page.tsx` | `/reports` | Reports for a chosen period: summary (revenue, gross and net profit), profit and loss, sales by product with profit, payment methods, sales by day, stock on hand (retail and cost value), production. Each table exports to CSV, and Print gives a plain version. See section 9 |
+| `accounting/page.tsx` | `/accounting` | Owner only. The books: balance sheet, profit and loss, cash flow, trial balance, journal and ledger for a chosen period, each printable and as CSV. The balance sheet checks stock in the books against stock on hand and can correct it. See section 14 |
+| `accounting/entries/page.tsx` | `/accounting/entries` | Owner only. Manual journal entries (opening balances, equipment, loans, bank fees, tax paid, cash put in the bank), with ready-made templates. Debits must equal credits before it saves |
 | `pricing/page.tsx` | `/pricing` | Pricing calculator: cost per size, new-bottle and refill prices, bundles. Pure calculation, saves nothing |
 | `production/page.tsx` | `/production` | Batch planner: how much oil, alcohol and packaging a batch needs and what it costs. Can save the batch, change a saved batch's status, and delete it. Choosing **Finish...** opens `FinishBatchPanel`, which takes the materials out of stock and adds the finished bottles to product stock |
 | `expenses/page.tsx` | `/expenses` | Operating expenses (rent, salaries, ads...) for a chosen month: add, edit, delete, totals per category. Managers and owners only |
@@ -234,6 +236,9 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `expenses/repository.ts` | `getExpensesInRange`, `createExpense`, `updateExpense`, `deleteExpense`, `expenseCategoryLabels` | Operating expenses, by date range |
 | `materials/repository.ts` | `getMaterials`, `createMaterial`, `updateMaterial`, `deleteMaterial`, `getSuppliers`, `createSupplier`, `updateSupplier`, `deleteSupplier`, `getMaterialMovements`, `recordMaterialMovement` | Raw materials, suppliers and the material stock log. Stock only changes through `recordMaterialMovement`, so every change is logged |
 | `reports/csv.ts` | `toCsv`, `downloadCsv` | Turns table rows into a `.csv` file the browser downloads |
+| `accounting/accounts.ts` | `ACCOUNTS`, `accountByKey`, `expenseAccount` | The fixed chart of accounts (codes 1-xxxx to 6-xxxx, names in both languages) |
+| `accounting/journal.ts` | `buildJournal`, `profitAndLoss`, `balanceSheet`, `cashFlow`, `trialBalance`, `ledger`, `stockCheck` | Pure maths: turns the shop's records into balanced journal entries, and adds them up into the reports. No database |
+| `accounting/repository.ts` | `getAccountingSources`, `getJournalEntries`, `saveJournalEntry`, `deleteJournalEntry` | Loads every record the books are built from, and saves the manual entries |
 | `inventory/repository.ts` | `getInventoryMovements`, `adjustInventory` | Stock history and manual stock changes |
 | `production/calculator.ts` | `calculateProduction`, `unitCostsForReceipts`, `blendedCost` | Pure maths: from bottle counts and costs to litres of liquid, packaging needed and total cost; splitting a finished batch's cost over its bottles; averaging a new cost with stock on hand. No database |
 | `production/repository.ts` | `getProductionBatches`, `createProductionBatch`, `completeProductionBatch`, `setProductionBatchStatus`, `deleteProductionBatch` | Load, save, finish, update and delete batches. Each batch carries `requirements` (material needed per kind) |
@@ -258,6 +263,7 @@ Migrations are SQL files that run in date order to build the database.
 | `20261127000100_checkout_shifts_debts.sql` | Tables `store_settings`, `vouchers`, `shifts`, `shift_cash_moves`, `sale_payments`, `payables`, `payable_payments`, `capital_moves`. Sales gain QRIS and transfer, a note, voucher, tax, rounding, `paid_amount`, `owed`, `shift_id` and `due_on`. `record_sale()` replaced again and now checks tax, rounding and the voucher. New functions: `record_sale_payment()`, `open_shift()`, `add_shift_cash_move()`, `close_shift()`, `pay_payable()` |
 | `20261127000200_invoices_and_stock_counts.sql` | Tables `invoices`, `invoice_items`, `stock_counts`, `stock_count_lines`; `store_settings` gains `invoice_header`, `invoice_notes`, `invoice_due_days`. New functions: `save_invoice()`, `issue_invoice()` (records the invoice through `record_sale()`), `set_quote_status()`, `start_stock_count()`, `save_stock_count()`, `complete_stock_count()` |
 | `20261127000300_price_levels_and_tiers.sql` | Tables `price_levels`, `product_prices`, `customer_tiers`; customers gain `tier_id`. Triggers check that a tier's price list and a customer's tier belong to the same store. New function `set_level_prices()`. `record_sale()` is unchanged |
+| `20261127000400_accounting.sql` | Tables `journal_entries`, `journal_lines` (owner only) and function `save_journal_entry()`, which checks that debits equal credits and that every account is in the chart. Payables gain `material_movement_id`, so a bill for an unpaid purchase points at the purchase. `record_material_movement()` now returns the new movement's id |
 | `20261126000200_materials_and_purchasing.sql` | Tables `suppliers`, `materials`, `material_movements`; `record_material_movement()` (changes stock, updates average cost on purchases) and `complete_production_batch()` (uses materials and adds finished stock in one step) |
 
 **Row level security (RLS)** means the database itself checks who is asking. Even if someone bypassed the app, they could not read another shop's data. It is also why the real database returns nothing unless you are signed in.
@@ -291,6 +297,7 @@ CRUD means Create, Read, Update, Delete: the four things you can do to a record.
 | Stock count | yes | yes | the counts, until it is finished | counts not finished yet | `/stock-count` |
 | Price list | yes | yes | name and prices | yes (tiers using it go back to normal prices) | `/price-lists` |
 | Customer tier | yes | yes | everything | yes (its customers leave it) | `/tiers` |
+| Journal entry (manual) | yes | yes | no (delete and enter again) | yes | `/accounting/entries` |
 
 Some things are left out on purpose:
 
@@ -406,7 +413,7 @@ Both follow Randu's Invoice and Stock Opname screens, shaped for how Vinoux sell
 
 **Stock counts** (`/stock-count`). Starting a count makes a sheet with a line for every active product and/or every material. Type what is on the shelf and **Save counts** as you go; **Same** copies the system number when the shelf matches. Nothing changes until the count is finished, and the differences shown compare with the stock right now. **Finish count** (`complete_stock_count`, one transaction) sets each counted item's stock to the count, logs every difference (products as `stock_take` in `/inventory`, materials as `adjustment`, shown as "Stock take", in `/materials`) and keeps the stock and unit cost of that moment on the sheet, so it reads the same later. Lines left empty are not changed. The value of the differences is worked out at cost (HPP for products, average cost for materials). It is shown on the sheet but not yet put into the profit and loss report.
 
-**Still to do (seen in Randu, not built yet):** staff attendance and payroll, several warehouses or branches, a full accounting journal with balance sheet, an online store, stamp cards, consignment and partner commissions.
+**Still to do (seen in Randu, not built yet):** staff attendance and payroll, several warehouses or branches, an online store, stamp cards, consignment and partner commissions, and assets with depreciation.
 
 ## 13. Price lists and customer tiers
 
@@ -423,7 +430,30 @@ These follow Randu's "Diskon per Pelanggan" (customer tiers) and its extra price
 
 **Nothing changes in how sales are saved.** `record_sale` already stores each item at the price it was sold at, so price lists and tiers only change what the POS and invoices put in the cart. Changing a price list later does not change past sales. As before, the server does not check unit prices or the member discount against the catalog; only managers and owners can change prices and tiers.
 
-## 14. How to do common things
+## 14. Accounting
+
+These follow Randu's accounting reports (journal, ledger, trial balance, profit and loss, balance sheet, cash flow). The owner only sees them, because they show the owner's capital and drawings.
+
+**The journal is worked out, not stored.** `buildJournal()` turns every record into a balanced double-entry entry each time the page opens, so the books always agree with the sales, expenses and stock pages. The rules are listed at the top of `src/lib/accounting/journal.ts`. In short:
+
+- **Sale:** customers owe us the total, or cash / bank for what was paid at the till (payments within 2 minutes of the sale), and sales discounts / sales, tax collected (PPN), rounding. Plus cost of goods sold / stock of perfumes, at the cost (HPP) stored on each sold item.
+- **Later payment:** cash (cash payments) or bank (QRIS, transfer, card, other) / customers owe us.
+- **Expense:** the expense account for its category / cash. Expenses do not record how they were paid, so they are counted as cash; the owner's capital too.
+- **Material bought:** stock of materials / cash, or / we owe suppliers when "Not paid yet" was ticked (the bill points at the purchase through `material_movement_id`).
+- **Production:** stock of perfumes / stock of materials, at the cost of the materials used.
+- **Stock change or stock count:** stock differences against the stock account, at today's cost for products and the average cost for materials.
+- **Other supplier bill:** other supplier bills / we owe suppliers. **Bill paid:** we owe suppliers / cash or bank.
+- **Owner's capital:** cash / owner's capital, and owner's drawings / cash.
+
+**Manual entries** (`/accounting/entries`) are only for what the app cannot know: opening balances, equipment, loans, bank fees, PPN or PPh paid, cash put in the bank. They are stored in `journal_entries` and `journal_lines` and must balance.
+
+**Opening stock and the stock check.** Stock that was on the shelves before the shop started recording is not in the books, so the stock accounts start too low (even below zero after the first sales). When the balance sheet is shown up to today, it compares stock in the books with stock on hand at today's cost. **Correct the books** posts the difference, either as opening stock (to opening balances, dated on the first day of records; profit does not change) or as a stock difference (dated today; it changes profit). Later differences usually come from changing a product's HPP by hand.
+
+**The reports.** Profit and loss counts sales on the day they were made (accrual), so it matches the Reports page: revenue there is the sales total minus tax, which equals sales minus discounts plus rounding here. The balance sheet shows profit not as a closing entry but as profit of earlier years plus profit of this year, so it always balances. The cash flow follows cash and bank and groups each change by where the money came from or went. The trial balance shows every account's balance on its debit or credit side.
+
+**Not covered yet:** assets with automatic depreciation (a manual entry can book it), cash moves inside a shift (cash in / out of the drawer is not an expense; record real expenses on the Expenses page), and refunds.
+
+## 15. How to do common things
 
 - **Add a page:** create `src/app/<name>/page.tsx`, start it with `<AppNav title="..." />`, then add it to `navGroups` in `src/components/app-sidebar.tsx`. If it should be restricted, also add its path to `roleCanAccess` in `src/lib/supabase/proxy.ts`.
 - **Add a new kind of data:** write a migration for the table, add a repository function in `src/lib`, add the matching function in `src/lib/demo/store.ts` (and a table in `src/lib/offline/database.ts`), then call the repository function from the page.

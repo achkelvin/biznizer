@@ -35,11 +35,13 @@ export type Payable = {
   paid: number;
   dueOn: string | null;
   createdAt: string;
+  /** Set when the bill is for a material purchase marked "not paid yet": that purchase. */
+  materialMovementId?: string | null;
 };
 
 export type PayablePayment = { id: string; payableId: string; amount: number; method: PaymentMethod; paidAt: string };
 
-export type PayableInput = { supplierId: string | null; description: string; amount: number; dueOn: string | null };
+export type PayableInput = { supplierId: string | null; description: string; amount: number; dueOn: string | null; materialMovementId?: string | null };
 
 function requireStore(action: string) {
   const storeId = getStoreId();
@@ -105,12 +107,12 @@ export async function getPayables(includePaid = false): Promise<Payable[]> {
 export async function createPayable(input: PayableInput) {
   if (!input.description.trim()) throw new Error("Describe what the bill is for.");
   if (!(input.amount > 0)) throw new Error("Enter an amount above zero.");
-  const values = { ...input, description: input.description.trim(), dueOn: input.dueOn || null };
+  const values = { ...input, description: input.description.trim(), dueOn: input.dueOn || null, materialMovementId: input.materialMovementId ?? null };
   if (isAuthDisabled()) return demoCreatePayable(values);
   const storeId = requireStore("adding bills");
   const { data: { user } } = await createClient().auth.getUser();
   if (!user) throw new Error("Sign in before adding a bill.");
-  const { error } = await createClient().from("payables").insert({ store_id: storeId, supplier_id: values.supplierId, description: values.description, amount: values.amount, due_on: values.dueOn, created_by: user.id });
+  const { error } = await createClient().from("payables").insert({ store_id: storeId, supplier_id: values.supplierId, description: values.description, amount: values.amount, due_on: values.dueOn, material_movement_id: values.materialMovementId, created_by: user.id });
   if (error) throw error;
 }
 

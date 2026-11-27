@@ -14,6 +14,7 @@ import type { Invoice } from "@/lib/invoices/repository";
 import type { StockCount } from "@/lib/stock-counts/repository";
 import type { PriceLevel } from "@/lib/price-lists/repository";
 import type { CustomerTier } from "@/lib/tiers/repository";
+import type { ManualEntry } from "@/lib/accounting/journal";
 import type { ProductionBatch } from "@/lib/production/repository";
 import type { SaleDetail } from "@/lib/sales/history";
 import type { HeldSale, SalePayload } from "@/lib/sales/repository";
@@ -58,6 +59,7 @@ export class BiznizerDatabase extends Dexie {
   demoStockCounts!: EntityTable<StockCount, "id">;
   demoPriceLevels!: EntityTable<PriceLevel, "id">;
   demoTiers!: EntityTable<CustomerTier, "id">;
+  demoJournal!: EntityTable<ManualEntry, "id">;
   // Sales put aside at the POS. Kept on this device in both modes.
   heldSales!: EntityTable<HeldSale, "id">;
 
@@ -132,6 +134,9 @@ export class BiznizerDatabase extends Dexie {
     this.version(13).stores({
       demoPriceLevels: "id, name",
       demoTiers: "id, name",
+    });
+    this.version(14).stores({
+      demoJournal: "id, date",
     });
   }
 }

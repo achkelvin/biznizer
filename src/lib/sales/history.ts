@@ -71,7 +71,7 @@ export async function getRecentSales(): Promise<SaleRecord[]> {
 
   const { data, error } = await createClient()
     .from("sales")
-    .select("id, total, payment_method, created_at, customer_id, discount, tax, paid_amount")
+    .select("id, total, payment_method, created_at, customer_id, discount, tax, rounding, note, paid_amount")
     .eq("store_id", storeId)
     .order("created_at", { ascending: false })
     .limit(50);
@@ -171,7 +171,7 @@ export async function getSalesInRange(from: Date, to: Date): Promise<SaleDetail[
   for (let page = 0; ; page += 1) {
     const { data, error } = await supabase
       .from("sales")
-      .select("id, total, payment_method, created_at, customer_id, discount, tax, paid_amount")
+      .select("id, total, payment_method, created_at, customer_id, discount, tax, rounding, note, paid_amount")
       .eq("store_id", storeId)
       .gte("created_at", from.toISOString())
       .lt("created_at", to.toISOString())
@@ -212,5 +212,5 @@ export async function getSalesInRange(from: Date, to: Date): Promise<SaleDetail[
     itemsBySale.set(item.sale_id, list);
   }
 
-  return sales.map((sale) => ({ id: sale.id, total: Number(sale.total), paymentMethod: sale.payment_method, createdAt: sale.created_at, customerId: sale.customer_id, discount: Number(sale.discount ?? 0), tax: Number(sale.tax ?? 0), paidAmount: Number(sale.paid_amount ?? sale.total), items: itemsBySale.get(sale.id) ?? [] }));
+  return sales.map((sale) => ({ id: sale.id, total: Number(sale.total), paymentMethod: sale.payment_method, createdAt: sale.created_at, customerId: sale.customer_id, discount: Number(sale.discount ?? 0), tax: Number(sale.tax ?? 0), rounding: Number(sale.rounding ?? 0), note: sale.note ?? "", paidAmount: Number(sale.paid_amount ?? sale.total), items: itemsBySale.get(sale.id) ?? [] }));
 }
