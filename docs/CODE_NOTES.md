@@ -161,9 +161,12 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `reports/page.tsx` | `/reports` | Reports for a chosen period: summary (revenue, gross and net profit), profit and loss, sales by product with profit, payment methods, sales by day, stock on hand (retail and cost value), production. Each table exports to CSV, and Print gives a plain version. See section 9 |
 | `accounting/page.tsx` | `/accounting` | Owner only. The books: balance sheet, profit and loss, cash flow, trial balance, journal and ledger for a chosen period, each printable and as CSV. The balance sheet checks stock in the books against stock on hand and can correct it. See section 14 |
 | `accounting/entries/page.tsx` | `/accounting/entries` | Owner only. Manual journal entries (opening balances, equipment, loans, bank fees, tax paid, cash put in the bank), with ready-made templates. Debits must equal credits before it saves |
+| `staff/page.tsx` | `/staff` | Managers and owners. The people who work for the shop: name, job, phone, start date, still working or left, and the login they use (for commission). The owner also sets pay: monthly salary or daily wage, allowance, overtime rate, absence deduction and commission % |
+| `attendance/page.tsx` | `/attendance` | Managers and owners. A day's sheet: status for each person (present, late, sick, permission, leave, absent), clock-in and clock-out with Now buttons, overtime hours and a note; plus the month so far for everyone |
+| `payroll/page.tsx` | `/payroll` | Owner only. A month's payroll worked out from pay settings, attendance and sales, with bonus and deductions typed in; save as draft, pay (records Salaries expenses), undo the payment, and a payslip to print or send on WhatsApp |
 | `pricing/page.tsx` | `/pricing` | Pricing calculator: cost per size, new-bottle and refill prices, bundles. Pure calculation, saves nothing |
 | `production/page.tsx` | `/production` | Batch planner: how much oil, alcohol and packaging a batch needs and what it costs. Can save the batch, change a saved batch's status, and delete it. Choosing **Finish...** opens `FinishBatchPanel`, which takes the materials out of stock and adds the finished bottles to product stock |
-| `expenses/page.tsx` | `/expenses` | Operating expenses (rent, salaries, ads...) for a chosen month: add, edit, delete, totals per category. Managers and owners only |
+| `expenses/page.tsx` | `/expenses` | Operating expenses (rent, salaries, ads...) for a chosen month: add, edit, delete, totals per category, and how each was paid (cash, QRIS, transfer, card, other). Managers and owners only |
 | `materials/page.tsx` | `/materials` | Raw materials with stock, average cost and value. Three forms: record a purchase, adjust (stock take or spill), add or edit a material. Shows the movement log |
 | `suppliers/page.tsx` | `/suppliers` | Suppliers with what you have spent with each and when you last bought. Add, edit, delete |
 | `team/page.tsx` | `/team` | Owners add users, change their role, and remove them |
@@ -238,6 +241,8 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `reports/csv.ts` | `toCsv`, `downloadCsv` | Turns table rows into a `.csv` file the browser downloads |
 | `accounting/accounts.ts` | `ACCOUNTS`, `accountByKey`, `expenseAccount` | The fixed chart of accounts (codes 1-xxxx to 6-xxxx, names in both languages) |
 | `accounting/journal.ts` | `buildJournal`, `profitAndLoss`, `balanceSheet`, `cashFlow`, `trialBalance`, `ledger`, `stockCheck` | Pure maths: turns the shop's records into balanced journal entries, and adds them up into the reports. No database |
+| `staff/repository.ts` | `getStaff`, `createStaff`, `updateStaff`, `deleteStaff`, `getAttendance`, `saveAttendance`, `clearAttendance`, `getSalesByUser` | Staff, their pay settings (owner only) and attendance, and sales before tax per login for commission |
+| `staff/payroll.ts` | `workOutPayslip`, `netPay`, `monthRange`, `getPayrollRuns`, `savePayrollRun`, `payPayrollRun`, `undoPayrollPayment`, `deletePayrollRun` | The payslip maths and the monthly payroll runs |
 | `accounting/repository.ts` | `getAccountingSources`, `getJournalEntries`, `saveJournalEntry`, `deleteJournalEntry` | Loads every record the books are built from, and saves the manual entries |
 | `inventory/repository.ts` | `getInventoryMovements`, `adjustInventory` | Stock history and manual stock changes |
 | `production/calculator.ts` | `calculateProduction`, `unitCostsForReceipts`, `blendedCost` | Pure maths: from bottle counts and costs to litres of liquid, packaging needed and total cost; splitting a finished batch's cost over its bottles; averaging a new cost with stock on hand. No database |
@@ -264,6 +269,7 @@ Migrations are SQL files that run in date order to build the database.
 | `20261127000200_invoices_and_stock_counts.sql` | Tables `invoices`, `invoice_items`, `stock_counts`, `stock_count_lines`; `store_settings` gains `invoice_header`, `invoice_notes`, `invoice_due_days`. New functions: `save_invoice()`, `issue_invoice()` (records the invoice through `record_sale()`), `set_quote_status()`, `start_stock_count()`, `save_stock_count()`, `complete_stock_count()` |
 | `20261127000300_price_levels_and_tiers.sql` | Tables `price_levels`, `product_prices`, `customer_tiers`; customers gain `tier_id`. Triggers check that a tier's price list and a customer's tier belong to the same store. New function `set_level_prices()`. `record_sale()` is unchanged |
 | `20261127000400_accounting.sql` | Tables `journal_entries`, `journal_lines` (owner only) and function `save_journal_entry()`, which checks that debits equal credits and that every account is in the chart. Payables gain `material_movement_id`, so a bill for an unpaid purchase points at the purchase. `record_material_movement()` now returns the new movement's id |
+| `20261127000500_staff_and_payroll.sql` | Tables `staff` (managers), `staff_pay` (owner only), `attendance` (one row per person per day), `payroll_runs` and `payslips` (owner only). Expenses gain `payment_method`. Functions `save_payroll_run()`, `pay_payroll_run()` (one Salaries expense per payslip) and `undo_payroll_payment()` |
 | `20261126000200_materials_and_purchasing.sql` | Tables `suppliers`, `materials`, `material_movements`; `record_material_movement()` (changes stock, updates average cost on purchases) and `complete_production_batch()` (uses materials and adds finished stock in one step) |
 
 **Row level security (RLS)** means the database itself checks who is asking. Even if someone bypassed the app, they could not read another shop's data. It is also why the real database returns nothing unless you are signed in.
@@ -298,6 +304,9 @@ CRUD means Create, Read, Update, Delete: the four things you can do to a record.
 | Price list | yes | yes | name and prices | yes (tiers using it go back to normal prices) | `/price-lists` |
 | Customer tier | yes | yes | everything | yes (its customers leave it) | `/tiers` |
 | Journal entry (manual) | yes | yes | no (delete and enter again) | yes | `/accounting/entries` |
+| Staff member | yes | yes | everything (pay: owner only) | yes (attendance too; payslips keep the name) | `/staff` |
+| Attendance | yes | yes | yes | yes (Clear) | `/attendance` |
+| Payroll run | yes | yes | drafts | drafts (undo the payment first) | `/payroll` |
 
 Some things are left out on purpose:
 
@@ -413,7 +422,7 @@ Both follow Randu's Invoice and Stock Opname screens, shaped for how Vinoux sell
 
 **Stock counts** (`/stock-count`). Starting a count makes a sheet with a line for every active product and/or every material. Type what is on the shelf and **Save counts** as you go; **Same** copies the system number when the shelf matches. Nothing changes until the count is finished, and the differences shown compare with the stock right now. **Finish count** (`complete_stock_count`, one transaction) sets each counted item's stock to the count, logs every difference (products as `stock_take` in `/inventory`, materials as `adjustment`, shown as "Stock take", in `/materials`) and keeps the stock and unit cost of that moment on the sheet, so it reads the same later. Lines left empty are not changed. The value of the differences is worked out at cost (HPP for products, average cost for materials). It is shown on the sheet but not yet put into the profit and loss report.
 
-**Still to do (seen in Randu, not built yet):** staff attendance and payroll, several warehouses or branches, an online store, stamp cards, consignment and partner commissions, and assets with depreciation.
+**Still to do (seen in Randu, not built yet):** several warehouses or branches, an online store, stamp cards, consignment and partner commissions, and assets with depreciation.
 
 ## 13. Price lists and customer tiers
 
@@ -438,7 +447,7 @@ These follow Randu's accounting reports (journal, ledger, trial balance, profit 
 
 - **Sale:** customers owe us the total, or cash / bank for what was paid at the till (payments within 2 minutes of the sale), and sales discounts / sales, tax collected (PPN), rounding. Plus cost of goods sold / stock of perfumes, at the cost (HPP) stored on each sold item.
 - **Later payment:** cash (cash payments) or bank (QRIS, transfer, card, other) / customers owe us.
-- **Expense:** the expense account for its category / cash. Expenses do not record how they were paid, so they are counted as cash; the owner's capital too.
+- **Expense:** the expense account for its category / cash or bank, by how it was paid. Expenses recorded before that was asked count as cash; the owner's capital does too. Paid payroll arrives here as Salaries expenses.
 - **Material bought:** stock of materials / cash, or / we owe suppliers when "Not paid yet" was ticked (the bill points at the purchase through `material_movement_id`).
 - **Production:** stock of perfumes / stock of materials, at the cost of the materials used.
 - **Stock change or stock count:** stock differences against the stock account, at today's cost for products and the average cost for materials.
@@ -453,7 +462,27 @@ These follow Randu's accounting reports (journal, ledger, trial balance, profit 
 
 **Not covered yet:** assets with automatic depreciation (a manual entry can book it), cash moves inside a shift (cash in / out of the drawer is not an expense; record real expenses on the Expenses page), and refunds.
 
-## 15. How to do common things
+## 15. Staff, attendance and payroll
+
+These follow Randu's staff features (AppSensi attendance reports, staff performance), shaped for a small perfume shop where some people sell at the till and some make perfume.
+
+**Staff** (`/staff`) are records of their own, not logins: a production helper does not need an account. A staff member can be linked to a login so the sales rung up under it count for their commission. Pay settings are in a separate table (`staff_pay`) that only the owner can read, so managers can keep the staff list and attendance without seeing pay.
+
+**Attendance** (`/attendance`) is one record per person per day: present, late, sick, permission (izin), leave (cuti) or absent (alpa), with optional clock-in and clock-out times and overtime hours. **Clock in now** saves straight away; everything else is saved with **Save day**.
+
+**Payroll** (`/payroll`, owner only) works out a payslip for every active staff member with pay for one month (`workOutPayslip` in `src/lib/staff/payroll.ts`):
+
+- **Base:** monthly staff get their salary; daily staff get their day rate times the days worked (present or late).
+- **Allowance:** the monthly allowance. **Overtime:** hours times the overtime rate.
+- **Commission:** the % of sales before tax rung up under their login that month (`getSalesByUser`; in demo mode every sale counts as the one demo login's).
+- **Deductions:** monthly staff lose the absence deduction for each day absent; anything else (a cash advance being paid back) is typed in. **Bonus** is typed in too.
+- **Take-home** is base + allowance + overtime + commission + bonus − deductions, never below zero. `save_payroll_run` checks it adds up.
+
+**Paying** (`pay_payroll_run`) records one Salaries expense per payslip, dated the day paid and with the payment method chosen. So pay shows on the Expenses page, in the profit and loss on the Reports page, and in the books (from cash or bank). **Undo payment** deletes those expenses and puts the run back to draft, keeping what was typed in. A paid run cannot be changed or deleted until its payment is undone.
+
+**Not covered yet:** staff clocking in on their own phone (with location or photo, like Randu's AppSensi app), cash advances (kasbon) as their own records, BPJS and PPh 21 calculations, and leave balances.
+
+## 16. How to do common things
 
 - **Add a page:** create `src/app/<name>/page.tsx`, start it with `<AppNav title="..." />`, then add it to `navGroups` in `src/components/app-sidebar.tsx`. If it should be restricted, also add its path to `roleCanAccess` in `src/lib/supabase/proxy.ts`.
 - **Add a new kind of data:** write a migration for the table, add a repository function in `src/lib`, add the matching function in `src/lib/demo/store.ts` (and a table in `src/lib/offline/database.ts`), then call the repository function from the page.

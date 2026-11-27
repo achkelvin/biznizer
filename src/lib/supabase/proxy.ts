@@ -7,8 +7,8 @@ import { getStoreId, isAuthDisabled } from "@/lib/env";
 type StoreRole = "owner" | "manager" | "staff";
 
 function roleCanAccess(role: StoreRole | null, pathname: string) {
-  if (pathname.startsWith("/team") || pathname.startsWith("/capital") || pathname.startsWith("/accounting")) return role === "owner";
-  if (pathname.startsWith("/catalog") || pathname.startsWith("/pricing") || pathname.startsWith("/production") || pathname.startsWith("/inventory") || pathname.startsWith("/reports") || pathname.startsWith("/expenses") || pathname.startsWith("/materials") || pathname.startsWith("/suppliers") || pathname.startsWith("/customers") || pathname.startsWith("/bundles") || pathname.startsWith("/vouchers") || pathname.startsWith("/debts") || pathname.startsWith("/settings") || pathname.startsWith("/invoices") || pathname.startsWith("/stock-count") || pathname.startsWith("/tiers") || pathname.startsWith("/price-lists")) return role === "owner" || role === "manager";
+  if (pathname.startsWith("/team") || pathname.startsWith("/capital") || pathname.startsWith("/accounting") || pathname.startsWith("/payroll")) return role === "owner";
+  if (pathname.startsWith("/catalog") || pathname.startsWith("/pricing") || pathname.startsWith("/production") || pathname.startsWith("/inventory") || pathname.startsWith("/reports") || pathname.startsWith("/expenses") || pathname.startsWith("/materials") || pathname.startsWith("/suppliers") || pathname.startsWith("/customers") || pathname.startsWith("/bundles") || pathname.startsWith("/vouchers") || pathname.startsWith("/debts") || pathname.startsWith("/settings") || pathname.startsWith("/invoices") || pathname.startsWith("/stock-count") || pathname.startsWith("/tiers") || pathname.startsWith("/price-lists") || pathname.startsWith("/staff") || pathname.startsWith("/attendance")) return role === "owner" || role === "manager";
   return true;
 }
 

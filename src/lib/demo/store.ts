@@ -21,6 +21,8 @@ import { documentTotals, type DocumentKind, type Invoice, type InvoiceInput, typ
 import { sortLines, type StockCount, type StockCountLine } from "@/lib/stock-counts/repository";
 import type { PriceLevel } from "@/lib/price-lists/repository";
 import type { AccountingSources, ManualEntry } from "@/lib/accounting/journal";
+import { DEFAULT_PAY, type Attendance, type AttendanceInput, type Staff, type StaffInput, type StaffPay } from "@/lib/staff/repository";
+import type { PayrollRun, Payslip } from "@/lib/staff/payroll";
 import { sortTiers, type CustomerTier, type TierInput } from "@/lib/tiers/repository";
 import { offlineDatabase } from "@/lib/offline/database";
 import { blendedCost, type ProductionInputs, type ProductionResults } from "@/lib/production/calculator";
@@ -995,4 +997,110 @@ export async function demoSaveJournalEntry(input: Omit<ManualEntry, "id" | "crea
 
 export async function demoDeleteJournalEntry(entryId: string) {
   await db.demoJournal.delete(entryId);
+}
+
+// ---------- Staff, attendance and payroll ----------
+
+export async function demoGetStaff(): Promise<Staff[]> {
+  const rows = await db.demoStaff.toArray();
+  return rows.map((row) => ({ ...row, pay: row.pay ?? DEFAULT_PAY })).sort((left, right) => Number(right.active) - Number(left.active) || left.name.localeCompare(right.name));
+}
+
+export async function demoCreateStaff(input: StaffInput, pay: StaffPay): Promise<string> {
+  const id = crypto.randomUUID();
+  await db.demoStaff.put({ id, ...input, pay });
+  return id;
+}
+
+export async function demoUpdateStaff(staffId: string, input: StaffInput, pay: StaffPay | null) {
+  const existing = await db.demoStaff.get(staffId);
+  if (!existing) throw new Error("Staff member not found.");
+  await db.demoStaff.put({ ...existing, ...input, pay: pay ?? existing.pay });
+}
+
+/** Their attendance goes too; past payslips keep the name, like "on delete set null". */
+export async function demoDeleteStaff(staffId: string) {
+  await db.transaction("rw", [db.demoStaff, db.demoAttendance, db.demoPayrollRuns], async () => {
+    await db.demoStaff.delete(staffId);
+    await db.demoAttendance.where("staffId").equals(staffId).delete();
+    for (const run of await db.demoPayrollRuns.toArray()) {
+      if (run.slips.some((slip) => slip.staffId === staffId)) await db.demoPayrollRuns.put({ ...run, slips: run.slips.map((slip) => (slip.staffId === staffId ? { ...slip, staffId: null } : slip)) });
+    }
+  });
+}
+
+export async function demoGetAttendance(fromKey: string, toKey: string): Promise<Attendance[]> {
+  return db.demoAttendance.where("date").between(fromKey, toKey, true, true).toArray();
+}
+
+/** One record per staff member per day, like unique (staff_id, work_date) in Supabase. */
+export async function demoSaveAttendance(rows: AttendanceInput[]) {
+  await db.transaction("rw", db.demoAttendance, db.demoStaff, async () => {
+    for (const row of rows) {
+      if (!(await db.demoStaff.get(row.staffId))) throw new Error("Staff member not found.");
+      await db.demoAttendance.put({ id: `${row.staffId}:${row.date}`, ...row });
+    }
+  });
+}
+
+export async function demoClearAttendance(staffId: string, date: string) {
+  await db.demoAttendance.delete(`${staffId}:${date}`);
+}
+
+/** Demo mode has one login, so every sale counts as the demo owner's. */
+export async function demoGetSalesByUser(fromIso: string, toIso: string): Promise<Record<string, number>> {
+  const sales = await db.demoSales.where("createdAt").between(fromIso, toIso, true, false).toArray();
+  return { [DEMO_USER_ID]: sales.reduce((sum, sale) => sum + sale.total - (sale.tax ?? 0), 0) };
+}
+
+export async function demoGetPayrollRuns(): Promise<PayrollRun[]> {
+  const rows = await db.demoPayrollRuns.toArray();
+  return rows.sort((left, right) => right.period.localeCompare(left.period));
+}
+
+/** Same rules as save_payroll_run in Supabase: one run per month, and a paid run is not replaced. */
+export async function demoSavePayrollRun(period: string, slips: Payslip[]): Promise<string> {
+  return db.transaction("rw", db.demoPayrollRuns, async () => {
+    const existing = (await db.demoPayrollRuns.toArray()).find((run) => run.period === period);
+    if (existing?.status === "paid") throw new Error(`Payroll for ${period} is already paid. Undo the payment first.`);
+    const id = existing?.id ?? crypto.randomUUID();
+    await db.demoPayrollRuns.put({ id, period, status: "draft", paidOn: null, paymentMethod: null, createdAt: existing?.createdAt ?? new Date().toISOString(), slips: slips.map((slip) => ({ ...slip, expenseId: null })) });
+    return id;
+  });
+}
+
+/** Same as pay_payroll_run in Supabase: a Salaries expense for each payslip. */
+export async function demoPayPayrollRun(runId: string, paidOn: string, method: PaymentMethod) {
+  await db.transaction("rw", db.demoPayrollRuns, db.demoExpenses, async () => {
+    const run = await db.demoPayrollRuns.get(runId);
+    if (!run) throw new Error("Payroll not found.");
+    if (run.status !== "draft") throw new Error("This payroll is already paid.");
+    const slips: Payslip[] = [];
+    for (const slip of run.slips) {
+      if (slip.net <= 0) {
+        slips.push(slip);
+        continue;
+      }
+      const expenseId = crypto.randomUUID();
+      await db.demoExpenses.put({ id: expenseId, category: "salaries", description: `Salary ${run.period}: ${slip.staffName}`, amount: slip.net, spentOn: paidOn, paymentMethod: method, createdAt: new Date().toISOString() });
+      slips.push({ ...slip, expenseId });
+    }
+    await db.demoPayrollRuns.put({ ...run, status: "paid", paidOn, paymentMethod: method, slips });
+  });
+}
+
+export async function demoUndoPayrollPayment(runId: string) {
+  await db.transaction("rw", db.demoPayrollRuns, db.demoExpenses, async () => {
+    const run = await db.demoPayrollRuns.get(runId);
+    if (!run) throw new Error("Payroll not found.");
+    if (run.status !== "paid") throw new Error("This payroll is not paid.");
+    for (const slip of run.slips) if (slip.expenseId) await db.demoExpenses.delete(slip.expenseId);
+    await db.demoPayrollRuns.put({ ...run, status: "draft", paidOn: null, paymentMethod: null, slips: run.slips.map((slip) => ({ ...slip, expenseId: null })) });
+  });
+}
+
+export async function demoDeletePayrollRun(runId: string) {
+  const run = await db.demoPayrollRuns.get(runId);
+  if (run?.status === "paid") throw new Error("Undo the payment before deleting this payroll.");
+  await db.demoPayrollRuns.delete(runId);
 }

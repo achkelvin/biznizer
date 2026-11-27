@@ -3,6 +3,7 @@
 
 import { demoCreateExpense, demoDeleteExpense, demoGetExpensesInRange, demoUpdateExpense } from "@/lib/demo/store";
 import { getStoreId, isAuthDisabled } from "@/lib/env";
+import type { PaymentMethod } from "@/lib/sales/repository";
 import { createClient } from "@/lib/supabase/client";
 
 export const EXPENSE_CATEGORIES = ["rent", "salaries", "marketing", "utilities", "shipping", "supplies", "other"] as const;
@@ -27,12 +28,14 @@ export type Expense = {
   amount: number;
   /** The day the money was spent, YYYY-MM-DD. */
   spentOn: string;
+  /** How it was paid. Missing on expenses recorded before this was asked; those count as cash. */
+  paymentMethod?: PaymentMethod;
   createdAt: string;
 };
 
-export type ExpenseInput = Pick<Expense, "category" | "description" | "amount" | "spentOn">;
+export type ExpenseInput = Pick<Expense, "category" | "description" | "amount" | "spentOn" | "paymentMethod">;
 
-type ExpenseRow = { id: string; category: ExpenseCategory; description: string; amount: number | string; spent_on: string; created_at: string };
+type ExpenseRow = { id: string; category: ExpenseCategory; description: string; amount: number | string; spent_on: string; payment_method?: PaymentMethod | null; created_at: string };
 
 function validate(input: ExpenseInput) {
   if (!(input.amount > 0)) throw new Error("Enter an amount above zero.");
@@ -47,7 +50,7 @@ export async function getExpensesInRange(fromKey: string, toKey: string): Promis
 
   const { data, error } = await createClient()
     .from("expenses")
-    .select("id, category, description, amount, spent_on, created_at")
+    .select("id, category, description, amount, spent_on, payment_method, created_at")
     .eq("store_id", storeId)
     .gte("spent_on", fromKey)
     .lte("spent_on", toKey)
@@ -55,7 +58,7 @@ export async function getExpensesInRange(fromKey: string, toKey: string): Promis
     .order("created_at", { ascending: false });
   if (error) throw error;
 
-  return (data as ExpenseRow[]).map((row) => ({ id: row.id, category: row.category, description: row.description, amount: Number(row.amount), spentOn: row.spent_on, createdAt: row.created_at }));
+  return (data as ExpenseRow[]).map((row) => ({ id: row.id, category: row.category, description: row.description, amount: Number(row.amount), spentOn: row.spent_on, paymentMethod: row.payment_method ?? "cash", createdAt: row.created_at }));
 }
 
 export async function createExpense(input: ExpenseInput) {
@@ -66,7 +69,7 @@ export async function createExpense(input: ExpenseInput) {
   const { data: { user } } = await createClient().auth.getUser();
   if (!user) throw new Error("Sign in before adding an expense.");
 
-  const { error } = await createClient().from("expenses").insert({ store_id: storeId, created_by: user.id, category: input.category, description: input.description, amount: input.amount, spent_on: input.spentOn });
+  const { error } = await createClient().from("expenses").insert({ store_id: storeId, created_by: user.id, category: input.category, description: input.description, amount: input.amount, spent_on: input.spentOn, payment_method: input.paymentMethod ?? "cash" });
   if (error) throw error;
 }
 
@@ -76,7 +79,7 @@ export async function updateExpense(expenseId: string, input: ExpenseInput) {
   const storeId = getStoreId();
   if (!storeId) throw new Error("Configure a valid store before editing expenses.");
 
-  const { error } = await createClient().from("expenses").update({ category: input.category, description: input.description, amount: input.amount, spent_on: input.spentOn }).eq("store_id", storeId).eq("id", expenseId);
+  const { error } = await createClient().from("expenses").update({ category: input.category, description: input.description, amount: input.amount, spent_on: input.spentOn, payment_method: input.paymentMethod ?? "cash" }).eq("store_id", storeId).eq("id", expenseId);
   if (error) throw error;
 }
 

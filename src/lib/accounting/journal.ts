@@ -9,7 +9,7 @@
 //   Sale             customers owe us (or cash / bank when paid at the till) and sales discounts
 //                    / sales, tax collected, rounding; plus cost of goods sold / stock of perfumes
 //   Later payment    cash or bank / customers owe us
-//   Expense          the expense / cash (expenses do not record how they were paid)
+//   Expense          the expense / cash or bank (older expenses without a payment method: cash)
 //   Material bought  stock of materials / cash, or we owe suppliers when its bill is not paid
 //   Production       stock of perfumes / stock of materials, at the materials' cost
 //   Stock change     stock differences / stock (or the other way round for a gain), at cost
@@ -167,7 +167,7 @@ export function buildJournal(sources: AccountingSources): JournalEntry[] {
     const detail = expense.description ? `: ${expense.description}` : "";
     push(makeEntry(
       { id: `expense:${expense.id}`, date: expense.spentOn, at: expense.createdAt, source: "expense", description: text(`${label.en}${detail}`, `${label.id}${detail}`), href: "/expenses", manualId: null },
-      [dr(expenseAccount[expense.category], expense.amount), cr("cash", expense.amount)],
+      [dr(expenseAccount[expense.category], expense.amount), cr(moneyAccount(expense.paymentMethod ?? "cash"), expense.amount)],
     ));
   }
 

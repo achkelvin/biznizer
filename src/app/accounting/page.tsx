@@ -327,7 +327,7 @@ export default function AccountingPage() {
               {total(t("Change in cash and bank", "Perubahan kas dan bank"), flow.net)}
               {total(t("Cash and bank at the end", "Kas dan bank di akhir"), flow.closing, true)}
               <p className="mt-2 text-right text-xs text-muted">{name("cash")} {formatMoney(cashAtEnd.get("cash") ?? 0)} · {name("bank")} {formatMoney(cashAtEnd.get("bank") ?? 0)}</p>
-              <p className="mt-4 text-xs leading-5 text-muted">{t("Expenses and the owner's capital are counted as cash, because they do not record how they were paid. Moving money between cash and bank is a journal entry and does not change the total.", "Biaya dan modal pemilik dihitung sebagai kas, karena cara bayarnya tidak dicatat. Memindahkan uang antara kas dan bank dicatat lewat entri jurnal dan tidak mengubah total.")}</p>
+              <p className="mt-4 text-xs leading-5 text-muted">{t("The owner's capital, and expenses recorded before they had a payment method, are counted as cash. Moving money between cash and bank is a journal entry and does not change the total.", "Modal pemilik, dan biaya yang dicatat sebelum ada metode bayar, dihitung sebagai kas. Memindahkan uang antara kas dan bank dicatat lewat entri jurnal dan tidak mengubah total.")}</p>
             </div>
           ) : null}
 

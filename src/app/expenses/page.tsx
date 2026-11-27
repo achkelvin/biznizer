@@ -6,6 +6,7 @@ import { AppNav } from "@/components/top-nav";
 import { createExpense, deleteExpense, EXPENSE_CATEGORIES, expenseCategoryLabels, getExpensesInRange, updateExpense, type Expense, type ExpenseCategory } from "@/lib/expenses/repository";
 import { text, useLocale, type Text } from "@/lib/locale";
 import { addDays, localDateKey } from "@/lib/reports/summary";
+import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/sales/repository";
 import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
 
 const rowActionClass = "rounded-lg px-2.5 py-1.5 text-xs font-semibold transition";
@@ -18,10 +19,10 @@ function monthRange(month: string) {
   return { from, to };
 }
 
-const blankForm = () => ({ category: "rent" as ExpenseCategory, description: "", amount: "", spentOn: localDateKey(new Date()) });
+const blankForm = () => ({ category: "rent" as ExpenseCategory, description: "", amount: "", spentOn: localDateKey(new Date()), paymentMethod: "cash" as PaymentMethod });
 
 export default function ExpensesPage() {
-  const { currency, formatMoney, convertInput, parseInput, formatDate, t, tx } = useLocale();
+  const { currency, formatMoney, convertInput, parseInput, formatDate, paymentLabel, t, tx } = useLocale();
   const [role, setRole] = useState<StoreRole | null>(null);
   const [month, setMonth] = useState(() => localDateKey(new Date()).slice(0, 7));
   const [expenses, setExpenses] = useState<Expense[]>([]);
@@ -60,7 +61,7 @@ export default function ExpensesPage() {
   function startEdit(expense: Expense) {
     setConfirmingDelete(null);
     setEditingId(expense.id);
-    setForm({ category: expense.category, description: expense.description, amount: String(Number(convertInput(expense.amount).toFixed(currency === "IDR" ? 0 : 2))), spentOn: expense.spentOn });
+    setForm({ category: expense.category, description: expense.description, amount: String(Number(convertInput(expense.amount).toFixed(currency === "IDR" ? 0 : 2))), spentOn: expense.spentOn, paymentMethod: expense.paymentMethod ?? "cash" });
   }
 
   function cancelEdit() {
@@ -85,7 +86,7 @@ export default function ExpensesPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const input = { category: form.category, description: form.description.trim(), amount: parseInput(form.amount), spentOn: form.spentOn };
+    const input = { category: form.category, description: form.description.trim(), amount: parseInput(form.amount), spentOn: form.spentOn, paymentMethod: form.paymentMethod };
     const saved = editingId
       ? await run(text("Saving changes...", "Menyimpan perubahan..."), text("Expense updated", "Biaya diperbarui"), () => updateExpense(editingId, input))
       : await run(text("Saving expense...", "Menyimpan biaya..."), text("Expense added", "Biaya ditambahkan"), () => createExpense(input));
@@ -152,7 +153,7 @@ export default function ExpensesPage() {
                     <span className="text-sm text-muted">{formatDate(`${expense.spentOn}T00:00:00`, { dateStyle: "medium" })}</span>
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-ink">{tx(expenseCategoryLabels[expense.category])}</p>
-                      {expense.description ? <p className="mt-1 truncate text-sm text-muted">{expense.description}</p> : null}
+                      <p className="mt-1 truncate text-sm text-muted">{[expense.description, paymentLabel(expense.paymentMethod ?? "cash")].filter(Boolean).join(" · ")}</p>
                     </div>
                     <span className="text-right text-sm font-semibold">{formatMoney(expense.amount)}</span>
                     <div className="flex justify-end gap-1">
@@ -197,6 +198,13 @@ export default function ExpensesPage() {
                 <input required className="input-field" type="date" value={form.spentOn} onChange={(event) => setForm({ ...form, spentOn: event.target.value })} />
               </label>
             </div>
+
+            <label className="block text-sm font-semibold text-ink">
+              {t("Paid with", "Dibayar dengan")}
+              <select className="input-field" value={form.paymentMethod} onChange={(event) => setForm({ ...form, paymentMethod: event.target.value as PaymentMethod })}>
+                {PAYMENT_METHODS.map((method) => <option key={method} value={method}>{paymentLabel(method)}</option>)}
+              </select>
+            </label>
 
             <label className="block text-sm font-semibold text-ink">
               {t("Note", "Catatan")}

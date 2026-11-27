@@ -71,6 +71,14 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
+    label: ["People", "Karyawan"],
+    items: [
+      { href: "/staff", label: ["Staff", "Karyawan"], roles: MANAGERS, icon: <Icon><circle cx="9" cy="8" r="3" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 11h5M18.5 8.5v5" /></Icon> },
+      { href: "/attendance", label: ["Attendance", "Absensi"], roles: MANAGERS, icon: <Icon><rect height="16" rx="2" width="18" x="3" y="5" /><path d="M3 10h18M8 3v4M16 3v4M9 15l2 2 4-4" /></Icon> },
+      { href: "/payroll", label: ["Payroll", "Penggajian"], roles: ["owner"], icon: <Icon><rect height="12" rx="2" width="18" x="3" y="6" /><circle cx="12" cy="12" r="2.5" /><path d="M6.5 9.5v5M17.5 9.5v5" /></Icon> },
+    ],
+  },
+  {
     label: ["Admin", "Admin"],
     items: [
       { href: "/settings", label: ["Settings", "Pengaturan"], roles: MANAGERS, icon: <Icon><circle cx="12" cy="12" r="3" /><path d="M12 2.5v3M12 18.5v3M4.2 6.2l2.1 2.1M17.7 15.7l2.1 2.1M2.5 12h3M18.5 12h3M4.2 17.8l2.1-2.1M17.7 8.3l2.1-2.1" /></Icon> },
