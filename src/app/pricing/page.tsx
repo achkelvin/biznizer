@@ -9,9 +9,7 @@ const SIZES = [5, 10, 15, 30, 50, 55, 100, 250, 500];
 const REF_SIZE = 50;
 const HEALTHY_MARGIN = 25;
 
-// Starting costs are written in rupiah (the currency the business buys in). The
-// app's money base is USD, so an untouched default is converted at the current
-// rate on every render: it stays exactly this rupiah figure as the rate updates.
+// Starting costs in rupiah, the currency the app stores every amount in.
 const MONEY_DEFAULTS_IDR = { oil: 250000, alcohol: 50000, bottle: 12000, cap: 5000, label: 1500, box: 5000, card: 800, seal: 500, twine: 300, monthly: 300000 };
 const NUMBER_DEFAULTS = { buffer: 10, units: 60, margin: 50, curve: 0.65, giving: 2, discount: 15 };
 
@@ -40,19 +38,18 @@ function PricingInput({ label, hint, value, suffix, step = "1", onChange }: { la
 }
 
 export default function PricingPage() {
-  const { t, locale, currency, rate, formatMoney, convertInput, parseInput } = useLocale();
+  const { t, locale, currency, formatMoney, convertInput, parseInput } = useLocale();
   const percent = (value: number) => `${value.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
   const [moneyEdits, setMoneyEdits] = useState<Partial<Record<MoneyKey, number>>>({});
   const [numbers, setNumbers] = useState(NUMBER_DEFAULTS);
   const inputs = useMemo<Inputs>(() => {
-    const money = Object.fromEntries(Object.entries(MONEY_DEFAULTS_IDR).map(([key, idr]) => [key, idr / rate])) as Record<MoneyKey, number>;
-    return { ...money, ...moneyEdits, ...numbers };
-  }, [moneyEdits, numbers, rate]);
+    return { ...MONEY_DEFAULTS_IDR, ...moneyEdits, ...numbers };
+  }, [moneyEdits, numbers]);
   const [extras, setExtras] = useState<ExtraCost[]>([{ label: "", amount: 0 }]);
   const [items, setItems] = useState<BundleItem[]>([{ name: "Dawn 10ml", price: 0, cost: 0 }, { name: "Reverie 10ml", price: 0, cost: 0 }, { name: "Hearth 10ml", price: 0, cost: 0 }]);
 
-  // Stored values are USD; inputs show and accept the selected currency.
-  const shown = (usdValue: number) => Number(convertInput(usdValue).toFixed(currency === "IDR" ? 0 : 2));
+  // Stored values are rupiah; inputs show and accept the selected currency.
+  const shown = (idrValue: number) => Number(convertInput(idrValue).toFixed(currency === "IDR" ? 0 : 2));
   const moneyStep = currency === "IDR" ? "100" : "0.01";
 
   const moneyField = (key: MoneyKey, label: string, hint?: string) => (

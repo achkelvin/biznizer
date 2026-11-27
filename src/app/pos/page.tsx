@@ -7,23 +7,50 @@ import { useRouter } from "next/navigation";
 import { bundleLines, getBundles, regularPrice, type Bundle } from "@/lib/bundles/repository";
 import { getCachedCatalog, refreshCatalog } from "@/lib/catalog/repository";
 import type { CatalogProduct } from "@/lib/catalog/types";
-import { createCustomer, getCustomers, type Customer } from "@/lib/customers/repository";
+import { createCustomer, DEFAULT_LOYALTY, getCustomers, getLoyaltySettings, maxRedeemable, pointsEarned, type Customer, type LoyaltySettings } from "@/lib/customers/repository";
 import { offlineDatabase } from "@/lib/offline/database";
-import { cartTotals, recordSale, toSalePayload, type CartLine, type PaymentMethod } from "@/lib/sales/repository";
+import { localDateKey } from "@/lib/reports/summary";
+import { cartTotals, PAYMENT_METHODS, recordSale, toSalePayload, type CartLine, type HeldSale, type PaymentMethod } from "@/lib/sales/repository";
+import { DEFAULT_SETTINGS, findVoucher, getStoreSettings, getVouchers, voucherProblem, type StoreSettings, type Voucher, type VoucherProblem } from "@/lib/settings/repository";
+import { getOpenShift, type Shift } from "@/lib/shifts/repository";
+import { isAuthDisabled } from "@/lib/env";
 import { AppNav } from "@/components/top-nav";
 import { text, useLocale, type Text } from "@/lib/locale";
+
+/** Why a voucher code cannot be used, in both languages. */
+const voucherProblemText: Record<VoucherProblem, Text> = {
+  unknown: text("No voucher with that code.", "Kode voucher tidak ditemukan."),
+  inactive: text("That voucher is switched off.", "Voucher itu sedang nonaktif."),
+  expired: text("That voucher has expired.", "Voucher itu sudah kedaluwarsa."),
+  min_order: text("The order is below the voucher's minimum.", "Belanja belum mencapai minimal voucher."),
+};
 
 const stepClass = "flex h-7 w-7 items-center justify-center rounded-lg border border-ink/10 bg-white/60 text-sm font-semibold text-ink hover:bg-white disabled:opacity-40";
 
 export default function PointOfSale() {
   const router = useRouter();
-  const { formatMoney, paymentLabel, t, tx } = useLocale();
+  const { currency, formatMoney, formatDate, paymentLabel, parseInput, t, tx } = useLocale();
   const [products, setProducts] = useState<CatalogProduct[]>([]);
   const [bundles, setBundles] = useState<Bundle[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [customerId, setCustomerId] = useState("");
   const [newCustomer, setNewCustomer] = useState<{ name: string; phone: string } | null>(null);
+  const [loyalty, setLoyalty] = useState<LoyaltySettings>(DEFAULT_LOYALTY);
+  const [pointsInput, setPointsInput] = useState("");
+  // The last sale recorded online, so its receipt can be opened, printed or shared.
+  const [lastSaleId, setLastSaleId] = useState<string | null>(null);
+  const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
+  const [vouchers, setVouchers] = useState<Voucher[]>([]);
+  const [voucherInput, setVoucherInput] = useState("");
+  // The code the cashier applied. Checked on every change to the cart, so a voucher can stop applying.
+  const [appliedCode, setAppliedCode] = useState("");
+  const [note, setNote] = useState("");
+  const [payLater, setPayLater] = useState(false);
+  const [dueOn, setDueOn] = useState("");
+  const [cashReceived, setCashReceived] = useState("");
+  const [openShift, setOpenShift] = useState<Shift | null>(null);
+  const [held, setHeld] = useState<HeldSale[]>([]);
   const [isOnline, setIsOnline] = useState(true);
   const [pendingSales, setPendingSales] = useState(0);
   const [catalogStatus, setCatalogStatus] = useState<"loading" | "ready" | "cached">("loading");
@@ -91,9 +118,14 @@ export default function PointOfSale() {
     };
     // Bundles and customers are extras: if they cannot load (offline), the till still sells products.
     const loadExtras = async () => {
-      const [bundleRows, customerRows] = await Promise.allSettled([getBundles(), getCustomers()]);
+      const [bundleRows, customerRows, loyaltyRow, settingsRow, voucherRows, shiftRow, heldRows] = await Promise.allSettled([getBundles(), getCustomers(), getLoyaltySettings(), getStoreSettings(), getVouchers(), getOpenShift(), offlineDatabase.heldSales.orderBy("createdAt").toArray()]);
       if (bundleRows.status === "fulfilled") setBundles(bundleRows.value.filter((bundle) => bundle.active));
       if (customerRows.status === "fulfilled") setCustomers(customerRows.value);
+      if (loyaltyRow.status === "fulfilled") setLoyalty(loyaltyRow.value);
+      if (settingsRow.status === "fulfilled") setSettings(settingsRow.value);
+      if (voucherRows.status === "fulfilled") setVouchers(voucherRows.value);
+      if (shiftRow.status === "fulfilled") setOpenShift(shiftRow.value);
+      if (heldRows.status === "fulfilled") setHeld(heldRows.value);
     };
 
     updateConnection();
@@ -116,7 +148,20 @@ export default function PointOfSale() {
   }, [refreshQueuedCount, syncPendingSales]);
 
   const customer = customers.find((row) => row.id === customerId) ?? null;
-  const totals = cartTotals(cart, customer?.discountPct ?? 0);
+  const subtotal = cart.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
+  const appliedVoucher = appliedCode ? findVoucher(vouchers, appliedCode) : undefined;
+  const voucherIssue = appliedCode ? voucherProblem(appliedVoucher, subtotal, localDateKey(new Date())) : null;
+  const activeVoucher = appliedCode && !voucherIssue ? appliedVoucher : undefined;
+  const checkout = { discountPct: customer?.discountPct ?? 0, voucher: activeVoucher ? { kind: activeVoucher.kind, value: activeVoucher.value } : null, taxPct: settings.taxPct, roundingStep: settings.roundingStep };
+  const beforePoints = cartTotals(cart, checkout);
+  // Points the cashier asked to use, limited to the balance and to what is left before tax.
+  const maxPoints = customer ? maxRedeemable(beforePoints.subtotal - beforePoints.discount, customer.points, loyalty) : 0;
+  const pointsToUse = Math.min(maxPoints, Math.max(0, Math.floor(Number(pointsInput) || 0)));
+  const totals = cartTotals(cart, { ...checkout, pointsValue: pointsToUse * loyalty.pointValue });
+  // Points are earned on what was spent, not on the tax.
+  const willEarn = customer ? pointsEarned(totals.total - totals.tax, loyalty) : 0;
+  // Change to give back for cash, when the cashier typed what the customer handed over.
+  const change = paymentMethod === "cash" && !payLater && cashReceived ? parseInput(cashReceived) - totals.total : null;
   const units = cart.reduce((sum, line) => sum + line.quantity, 0);
 
   /** How many of a product are already in the cart, alone and inside bundles. */
@@ -186,13 +231,46 @@ export default function PointOfSale() {
   async function startSale() {
     if (cart.length === 0) return;
 
-    const payload = toSalePayload(crypto.randomUUID(), cart, paymentMethod, customer);
+    if (payLater && !customer) {
+      setSaleStatus(text("Choose a customer to let them pay later.", "Pilih pelanggan agar bisa bayar nanti."));
+      return;
+    }
+    if (change !== null && change < 0) {
+      setSaleStatus(text("The cash received is less than the total.", "Uang diterima kurang dari total."));
+      return;
+    }
+
+    setLastSaleId(null);
+    const payload = toSalePayload(crypto.randomUUID(), cart, paymentMethod, {
+      customer,
+      points: { redeemed: pointsToUse, pointValue: loyalty.pointValue },
+      voucher: activeVoucher ? { code: activeVoucher.code, kind: activeVoucher.kind, value: activeVoucher.value } : null,
+      taxPct: settings.taxPct,
+      roundingStep: settings.roundingStep,
+      note,
+      paid: !payLater,
+      dueOn: dueOn || null,
+    });
     setSaleStatus(isOnline ? text("Recording sale...", "Mencatat penjualan...") : text("Saving sale offline...", "Menyimpan penjualan offline..."));
 
     try {
       if (!isOnline) throw new Error("offline");
-      await recordSale(payload);
+      try {
+        await recordSale(payload);
+      } catch (error) {
+        // A sale the store refused (stock ran out, voucher expired...) would fail again on every
+        // retry, so say why and keep the cart. Only a lost connection is queued for later.
+        const lostConnection = !isAuthDisabled() && (error instanceof TypeError || !window.navigator.onLine);
+        if (!lostConnection) {
+          setSaleStatus(error instanceof Error ? text(error.message) : text("The sale could not be recorded.", "Penjualan gagal dicatat."));
+          return;
+        }
+        throw error;
+      }
       setSaleStatus(text("Sale recorded", "Penjualan tercatat"));
+      setLastSaleId(payload.saleId);
+      // Points balances changed; refresh them for the next sale.
+      void getCustomers().then(setCustomers).catch(() => undefined);
       // Show the new stock levels straight away; if this fails the sale is still recorded.
       void refreshCatalog().then(setProducts).catch(() => undefined);
     } catch {
@@ -207,6 +285,44 @@ export default function PointOfSale() {
     }
     setCart([]);
     setCustomerId("");
+    setPointsInput("");
+    setVoucherInput("");
+    setAppliedCode("");
+    setNote("");
+    setPayLater(false);
+    setDueOn("");
+    setCashReceived("");
+  }
+
+  /** Puts the current sale aside (on this device) so the till is free for the next customer. */
+  async function holdSale() {
+    if (cart.length === 0) return;
+    const sale: HeldSale = { id: crypto.randomUUID(), label: customer?.name ?? t(`Sale ${held.length + 1}`, `Penjualan ${held.length + 1}`), createdAt: new Date().toISOString(), cart, customerId };
+    await offlineDatabase.heldSales.put(sale);
+    setHeld((current) => [...current, sale]);
+    setCart([]);
+    setCustomerId("");
+    setPointsInput("");
+    setSaleStatus(text(`Sale put aside as ${sale.label}`, `Penjualan disimpan sebagai ${sale.label}`));
+  }
+
+  async function resumeHeld(sale: HeldSale) {
+    if (cart.length > 0) return;
+    await offlineDatabase.heldSales.delete(sale.id);
+    setHeld((current) => current.filter((row) => row.id !== sale.id));
+    setCart(sale.cart);
+    setCustomerId(sale.customerId);
+    setSaleStatus(null);
+  }
+
+  async function discardHeld(sale: HeldSale) {
+    await offlineDatabase.heldSales.delete(sale.id);
+    setHeld((current) => current.filter((row) => row.id !== sale.id));
+  }
+
+  function applyVoucher(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAppliedCode(voucherInput.trim().toUpperCase());
   }
 
   async function retryPendingSales() {
@@ -291,6 +407,28 @@ export default function PointOfSale() {
         </section>
 
         <aside className="surface flex h-fit flex-col p-5 sm:p-6 xl:sticky xl:top-24">
+          <div className={`mb-4 rounded-xl px-3 py-2 text-xs ${openShift ? "bg-success-soft text-success" : "bg-brand-soft text-brand-strong"}`}>
+            {openShift ? t(`Shift open since ${formatDate(openShift.openedAt, { timeStyle: "short" })}`, `Shift dibuka sejak ${formatDate(openShift.openedAt, { timeStyle: "short" })}`) : t("No shift open. Sales still work, but are not in a cash recap.", "Belum ada shift. Penjualan tetap bisa, tapi tidak masuk rekap kas.")}
+            {" · "}<Link className="font-semibold underline-offset-2 hover:underline" href="/shifts">{openShift ? t("Cash & close", "Kas & tutup") : t("Open shift", "Buka shift")}</Link>
+          </div>
+
+          {held.length > 0 ? (
+            <div className="mb-4 rounded-xl bg-white/50 p-3">
+              <p className="text-xs font-bold uppercase tracking-[0.16em] text-muted">{t("Put aside", "Disimpan")}</p>
+              <ul className="mt-2 space-y-1">
+                {held.map((sale) => (
+                  <li className="flex items-center justify-between gap-2 text-sm" key={sale.id}>
+                    <span className="min-w-0 truncate">{sale.label} <span className="text-xs text-muted">· {sale.cart.reduce((sum, line) => sum + line.quantity, 0)} {t("items", "item")}</span></span>
+                    <span className="flex shrink-0 gap-1">
+                      <button className="rounded-lg px-2 py-1 text-xs font-semibold text-ink hover:bg-white disabled:opacity-40" disabled={cart.length > 0} onClick={() => void resumeHeld(sale)} title={cart.length > 0 ? t("Finish or put aside the current sale first", "Selesaikan atau simpan penjualan saat ini dulu") : undefined} type="button">{t("Resume", "Lanjutkan")}</button>
+                      <button aria-label={t(`Discard ${sale.label}`, `Buang ${sale.label}`)} className="rounded-lg px-2 py-1 text-xs font-semibold text-brand-strong hover:bg-danger-soft" onClick={() => void discardHeld(sale)} type="button">×</button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
           <div className="flex items-center justify-between border-b border-ink/10 pb-4">
             <h2 className="text-xl font-semibold text-ink">{t("Current sale", "Penjualan saat ini")}</h2>
             <span className="rounded-full bg-brand-soft px-2.5 py-1 text-xs font-medium text-brand-strong">{units} {t("items", "item")}</span>
@@ -309,7 +447,7 @@ export default function PointOfSale() {
               </form>
             ) : (
               <div className="mt-2 flex gap-2">
-                <select className="field min-w-0 flex-1 px-3 py-2 text-sm outline-none" id="pos-customer" value={customerId} onChange={(event) => setCustomerId(event.target.value)}>
+                <select className="field min-w-0 flex-1 px-3 py-2 text-sm outline-none" id="pos-customer" value={customerId} onChange={(event) => { setCustomerId(event.target.value); setPointsInput(""); }}>
                   <option value="">{t("Walk-in customer", "Pelanggan umum")}</option>
                   {customers.map((row) => <option key={row.id} value={row.id}>{row.name}{row.discountPct > 0 ? ` · ${t("member", "member")} ${row.discountPct}%` : ""}</option>)}
                 </select>
@@ -317,6 +455,18 @@ export default function PointOfSale() {
               </div>
             )}
             {customer && customer.discountPct > 0 ? <p className="mt-2 text-xs font-semibold text-success">{t(`Member discount ${customer.discountPct}% applied`, `Diskon member ${customer.discountPct}% diterapkan`)}</p> : null}
+            {customer && loyalty.enabled ? (
+              <div className="mt-3 rounded-xl bg-white/50 p-3 text-xs">
+                <p className="text-muted">{t(`${customer.points} points, worth ${formatMoney(customer.points * loyalty.pointValue)}`, `${customer.points} poin, senilai ${formatMoney(customer.points * loyalty.pointValue)}`)}</p>
+                {maxPoints > 0 ? (
+                  <div className="mt-2 flex items-center gap-2">
+                    <label className="sr-only" htmlFor="pos-points">{t("Points to use", "Poin yang dipakai")}</label>
+                    <input className="field w-24 px-2 py-1.5 text-sm outline-none" id="pos-points" max={maxPoints} min="0" placeholder="0" step="1" type="number" value={pointsInput} onChange={(event) => setPointsInput(event.target.value)} />
+                    <button className="secondary-btn px-3 py-1.5 text-xs" onClick={() => setPointsInput(String(maxPoints))} type="button">{t(`Use ${maxPoints}`, `Pakai ${maxPoints}`)}</button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           <div className="min-h-40 flex-1 py-4">
@@ -352,29 +502,69 @@ export default function PointOfSale() {
           </div>
 
           <div className="border-t border-ink/10 pt-5">
-            {totals.discount > 0 ? (
-              <div className="mb-2 space-y-1 text-sm text-muted">
-                <div className="flex justify-between"><span>{t("Subtotal", "Subtotal")}</span><span>{formatMoney(totals.subtotal)}</span></div>
-                <div className="flex justify-between text-success"><span>{t("Member discount", "Diskon member")} ({customer?.discountPct}%)</span><span>−{formatMoney(totals.discount)}</span></div>
-              </div>
-            ) : null}
+            <form className="flex gap-2" onSubmit={applyVoucher}>
+              <label className="sr-only" htmlFor="pos-voucher">{t("Voucher code", "Kode voucher")}</label>
+              <input className="field min-w-0 flex-1 px-3 py-2 text-sm uppercase outline-none" id="pos-voucher" placeholder={t("Voucher code", "Kode voucher")} value={voucherInput} onChange={(event) => setVoucherInput(event.target.value)} />
+              {appliedCode ? <button className="secondary-btn px-3 py-2 text-xs" onClick={() => { setAppliedCode(""); setVoucherInput(""); }} type="button">{t("Remove", "Hapus")}</button> : <button className="secondary-btn px-3 py-2 text-xs" disabled={!voucherInput.trim()} type="submit">{t("Apply", "Pakai")}</button>}
+            </form>
+            {appliedCode ? <p className={`mt-1 text-xs ${voucherIssue ? "text-brand-strong" : "text-success"}`}>{voucherIssue ? tx(voucherProblemText[voucherIssue]) : `${appliedCode}${activeVoucher?.name ? ` · ${activeVoucher.name}` : ""}`}</p> : null}
+
+            <label className="mt-3 block">
+              <span className="sr-only">{t("Note", "Catatan")}</span>
+              <input className="field w-full px-3 py-2 text-sm outline-none" placeholder={t("Note for this sale (optional)", "Catatan penjualan (opsional)")} value={note} onChange={(event) => setNote(event.target.value)} />
+            </label>
+
+            <div className="mb-2 mt-4 space-y-1 text-sm text-muted">
+              {totals.discount > 0 || totals.tax > 0 || totals.rounding !== 0 ? <div className="flex justify-between"><span>{t("Subtotal", "Subtotal")}</span><span>{formatMoney(totals.subtotal)}</span></div> : null}
+              {totals.memberDiscount > 0 ? <div className="flex justify-between text-success"><span>{t("Member discount", "Diskon member")} ({customer?.discountPct}%)</span><span>−{formatMoney(totals.memberDiscount)}</span></div> : null}
+              {totals.voucherDiscount > 0 ? <div className="flex justify-between text-success"><span>{t("Voucher", "Voucher")} {activeVoucher?.code}</span><span>−{formatMoney(totals.voucherDiscount)}</span></div> : null}
+              {totals.pointsDiscount > 0 ? <div className="flex justify-between text-success"><span>{t(`Points (${pointsToUse})`, `Poin (${pointsToUse})`)}</span><span>−{formatMoney(totals.pointsDiscount)}</span></div> : null}
+              {totals.tax > 0 ? <div className="flex justify-between"><span>{t(`Tax (${settings.taxPct}%)`, `Pajak (${settings.taxPct}%)`)}</span><span>{formatMoney(totals.tax)}</span></div> : null}
+              {totals.rounding !== 0 ? <div className="flex justify-between"><span>{t("Rounding", "Pembulatan")}</span><span>{totals.rounding > 0 ? "" : "−"}{formatMoney(Math.abs(totals.rounding))}</span></div> : null}
+            </div>
             <div className="flex items-center justify-between text-lg font-semibold text-ink">
               <span>Total</span>
               <span>{formatMoney(totals.total)}</span>
             </div>
+            {willEarn > 0 && cart.length > 0 ? <p className="mt-1 text-right text-xs text-muted">{t(`Earns ${willEarn} points`, `Dapat ${willEarn} poin`)}</p> : null}
 
-            <div className="mt-5 grid grid-cols-3 overflow-hidden rounded-xl border border-ink/10 bg-white/40 text-sm" role="group" aria-label={t("Payment method", "Metode pembayaran")}>
-              {(["cash", "card", "other"] as const).map((method) => (
-                <button aria-pressed={paymentMethod === method} className={`px-2 py-3 transition ${paymentMethod === method ? "bg-ink text-on-dark" : "text-muted hover:text-ink"}`} key={method} onClick={() => setPaymentMethod(method)} type="button">{paymentLabel(method)}</button>
+            <div className="mt-5 grid grid-cols-5 overflow-hidden rounded-xl border border-ink/10 bg-white/40 text-xs" role="group" aria-label={t("Payment method", "Metode pembayaran")}>
+              {PAYMENT_METHODS.map((method) => (
+                <button aria-pressed={paymentMethod === method} className={`px-1 py-3 font-semibold transition ${paymentMethod === method ? "bg-ink text-on-dark" : "text-muted hover:text-ink"}`} key={method} onClick={() => setPaymentMethod(method)} type="button">{paymentLabel(method)}</button>
               ))}
             </div>
 
-            <button className="primary-btn mt-5 w-full py-4" disabled={cart.length === 0} onClick={() => void startSale()}>
-              {isOnline ? t("Record sale", "Catat penjualan") : t("Queue sale offline", "Simpan penjualan offline")}
-            </button>
-            {cart.length > 0 ? <button className="mt-2 w-full text-center text-xs font-semibold text-muted hover:text-brand-strong" onClick={() => setCart([])} type="button">{t("Clear sale", "Kosongkan")}</button> : null}
+            {paymentMethod === "cash" && !payLater && cart.length > 0 ? (
+              <div className="mt-3 flex items-center gap-2 text-sm">
+                <label className="shrink-0 text-muted" htmlFor="pos-cash">{t("Cash received", "Uang diterima")} ({currency})</label>
+                <input className="field min-w-0 flex-1 px-3 py-2 text-sm outline-none" id="pos-cash" min="0" step="any" type="number" value={cashReceived} onChange={(event) => setCashReceived(event.target.value)} />
+              </div>
+            ) : null}
+            {change !== null ? <p className={`mt-1 text-right text-sm font-semibold ${change < 0 ? "text-brand-strong" : "text-success"}`}>{change < 0 ? t(`Short by ${formatMoney(-change)}`, `Kurang ${formatMoney(-change)}`) : t(`Change ${formatMoney(change)}`, `Kembalian ${formatMoney(change)}`)}</p> : null}
 
-            {saleStatus ? <p aria-live="polite" className="mt-3 text-center text-xs text-muted">{tx(saleStatus)}</p> : null}
+            <label className={`mt-3 flex items-center gap-2 text-sm ${customer ? "text-ink" : "text-subtle"}`}>
+              <input checked={payLater} disabled={!customer} type="checkbox" onChange={(event) => setPayLater(event.target.checked)} />
+              {t("Pay later (customer owes the total)", "Bayar nanti (pelanggan berutang)")}
+            </label>
+            {!customer ? <p className="mt-1 text-xs text-subtle">{t("Choose a customer to let them pay later.", "Pilih pelanggan agar bisa bayar nanti.")}</p> : null}
+            {payLater ? (
+              <label className="mt-2 flex items-center gap-2 text-sm">
+                <span className="shrink-0 text-muted">{t("Due on", "Jatuh tempo")}</span>
+                <input className="field min-w-0 flex-1 px-3 py-2 text-sm outline-none" type="date" value={dueOn} onChange={(event) => setDueOn(event.target.value)} />
+              </label>
+            ) : null}
+
+            <button className="primary-btn mt-5 w-full py-4" disabled={cart.length === 0} onClick={() => void startSale()}>
+              {payLater ? t("Record sale, pay later", "Catat, bayar nanti") : isOnline ? t("Record sale", "Catat penjualan") : t("Queue sale offline", "Simpan penjualan offline")}
+            </button>
+            {cart.length > 0 ? (
+              <div className="mt-2 flex justify-center gap-4 text-xs font-semibold">
+                <button className="text-ink hover:text-brand-strong" onClick={() => void holdSale()} type="button">{t("Put aside", "Simpan dulu")}</button>
+                <button className="text-muted hover:text-brand-strong" onClick={() => setCart([])} type="button">{t("Clear sale", "Kosongkan")}</button>
+              </div>
+            ) : null}
+
+            {saleStatus ? <p aria-live="polite" className="mt-3 text-center text-xs text-muted">{tx(saleStatus)}{lastSaleId ? <> · <Link className="font-semibold text-brand-strong underline-offset-2 hover:underline" href={`/sales/${lastSaleId}`}>{t("Open receipt", "Buka struk")}</Link></> : null}</p> : null}
           </div>
         </aside>
       </div>

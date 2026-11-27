@@ -12,7 +12,7 @@ export type BundleItem = { productId: string; quantity: number };
 export type Bundle = {
   id: string;
   name: string;
-  /** What the customer pays for the whole bundle (USD). */
+  /** What the customer pays for the whole bundle (rupiah). */
   price: number;
   items: BundleItem[];
   /** Inactive bundles are kept but not offered at the POS. */

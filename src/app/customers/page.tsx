@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
 import { AppNav } from "@/components/top-nav";
-import { createCustomer, deleteCustomer, getCustomers, getCustomerStats, updateCustomer, type Customer, type CustomerStats } from "@/lib/customers/repository";
+import { createCustomer, DEFAULT_LOYALTY, deleteCustomer, getCustomers, getCustomerStats, getLoyaltySettings, saveLoyaltySettings, updateCustomer, type Customer, type CustomerStats, type LoyaltySettings } from "@/lib/customers/repository";
 import { text, useLocale, type Text } from "@/lib/locale";
 import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
 
@@ -11,7 +11,7 @@ const rowActionClass = "rounded-lg px-2.5 py-1.5 text-xs font-semibold transitio
 const emptyForm = { name: "", phone: "", notes: "", discountPct: "" };
 
 export default function CustomersPage() {
-  const { formatMoney, formatDate, t, tx } = useLocale();
+  const { currency, formatMoney, formatDate, convertInput, parseInput, t, tx } = useLocale();
   const [role, setRole] = useState<StoreRole | null>(null);
   const [roleLoaded, setRoleLoaded] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -22,15 +22,19 @@ export default function CustomersPage() {
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [status, setStatus] = useState<Text>(text("Loading customers...", "Memuat pelanggan..."));
+  const [loyalty, setLoyalty] = useState<LoyaltySettings>(DEFAULT_LOYALTY);
+  // Only the fields being edited. Untouched fields show the saved value in the current currency.
+  const [loyaltyDraft, setLoyaltyDraft] = useState<{ enabled?: boolean; spend?: string; value?: string } | null>(null);
 
   const canEdit = role === "owner" || role === "manager";
 
   const load = useCallback(async (message?: Text) => {
     try {
-      const [currentRole, rows, statRows] = await Promise.all([getCurrentUserRole(), getCustomers(), getCustomerStats()]);
+      const [currentRole, rows, statRows, loyaltyRow] = await Promise.all([getCurrentUserRole(), getCustomers(), getCustomerStats(), getLoyaltySettings()]);
       setRole(currentRole);
       setCustomers(rows);
       setStats(statRows);
+      setLoyalty(loyaltyRow);
       setStatus(message ?? text(`${rows.length} customers`, `${rows.length} pelanggan`));
     } catch (error) {
       setStatus(error instanceof Error ? text(error.message) : text("Could not load customers.", "Gagal memuat pelanggan."));
@@ -52,6 +56,22 @@ export default function CustomersPage() {
   }, [customers, search, stats]);
 
   const members = customers.filter((customer) => customer.discountPct > 0).length;
+
+  const shownMoney = (idrValue: number, digits: number) => String(Number(convertInput(idrValue).toFixed(currency === "IDR" ? 0 : digits)));
+  const loyaltyForm = {
+    enabled: loyaltyDraft?.enabled ?? loyalty.enabled,
+    spend: loyaltyDraft?.spend ?? shownMoney(loyalty.spendPerPoint, 2),
+    value: loyaltyDraft?.value ?? shownMoney(loyalty.pointValue, 4),
+  };
+  const draftSpend = loyaltyDraft?.spend !== undefined ? parseInput(loyaltyDraft.spend) : loyalty.spendPerPoint;
+  const draftValue = loyaltyDraft?.value !== undefined ? parseInput(loyaltyDraft.value) : loyalty.pointValue;
+  const backPct = draftSpend > 0 ? Math.round((draftValue / draftSpend) * 10000) / 100 : null;
+
+  async function handleLoyalty(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const settings = { enabled: loyaltyForm.enabled, spendPerPoint: draftSpend, pointValue: draftValue };
+    if (await run(text("Saving points settings...", "Menyimpan pengaturan poin..."), text("Points settings saved", "Pengaturan poin tersimpan"), () => saveLoyaltySettings(settings))) setLoyaltyDraft(null);
+  }
 
   async function run(working: Text, done: Text, action: () => Promise<unknown>) {
     setIsSaving(true);
@@ -116,9 +136,10 @@ export default function CustomersPage() {
           </div>
 
           <div className="inset-panel overflow-x-auto">
-            <div className="min-w-[600px]">
-              <div className="grid grid-cols-[minmax(150px,1fr)_80px_110px_120px_130px] gap-3 border-b border-ink/10 bg-white/40 px-5 py-3 text-[11px] font-bold uppercase tracking-[0.16em] text-muted">
+            <div className="min-w-[700px]">
+              <div className="grid grid-cols-[minmax(150px,1fr)_70px_70px_110px_110px_130px] gap-3 border-b border-ink/10 bg-white/40 px-5 py-3 text-[11px] font-bold uppercase tracking-[0.16em] text-muted">
                 <span>{t("Customer", "Pelanggan")}</span>
+                <span className="text-right">{t("Points", "Poin")}</span>
                 <span className="text-right">{t("Visits", "Kunjungan")}</span>
                 <span className="text-right">{t("Spent", "Belanja")}</span>
                 <span className="text-right">{t("Last visit", "Terakhir datang")}</span>
@@ -127,11 +148,12 @@ export default function CustomersPage() {
               {shown.length === 0 ? <p className="p-8 text-sm text-muted">{search ? t("No customer matches that search.", "Tidak ada pelanggan yang cocok.") : t("No customers yet. Add one here or from the POS.", "Belum ada pelanggan. Tambahkan di sini atau dari kasir.")}</p> : shown.map((customer) => {
                 const row = stats.get(customer.id);
                 return (
-                  <div className={`grid grid-cols-[minmax(150px,1fr)_80px_110px_120px_130px] items-center gap-3 border-b border-ink/10 px-5 py-4 last:border-0 ${editingId === customer.id ? "bg-white/70" : ""}`} key={customer.id}>
+                  <div className={`grid grid-cols-[minmax(150px,1fr)_70px_70px_110px_110px_130px] items-center gap-3 border-b border-ink/10 px-5 py-4 last:border-0 ${editingId === customer.id ? "bg-white/70" : ""}`} key={customer.id}>
                     <div className="min-w-0">
                       <p className="font-semibold leading-snug text-ink">{customer.name}{customer.discountPct > 0 ? <span className="ml-2 rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-semibold text-success">{t(`Member ${customer.discountPct}%`, `Member ${customer.discountPct}%`)}</span> : null}</p>
                       <p className="mt-1 truncate text-xs text-muted">{[customer.phone, customer.notes].filter(Boolean).join(" · ") || "—"}</p>
                     </div>
+                    <span className="text-right text-sm font-semibold">{customer.points}</span>
                     <span className="text-right text-sm">{row?.visits ?? 0}</span>
                     <span className="text-right text-sm font-semibold">{formatMoney(row?.spent ?? 0)}</span>
                     <span className="text-right text-xs text-muted">{row?.lastVisit ? formatDate(row.lastVisit, { dateStyle: "medium" }) : "—"}</span>
@@ -155,7 +177,8 @@ export default function CustomersPage() {
           </div>
         </section>
 
-        <form className="surface h-fit p-5 sm:p-6 xl:sticky xl:top-24" onSubmit={(event) => void handleSubmit(event)}>
+        <div className="space-y-6 xl:sticky xl:top-24 xl:h-fit">
+        <form className="surface p-5 sm:p-6" onSubmit={(event) => void handleSubmit(event)}>
           <h2 className="text-xl font-semibold text-ink">{editingId ? t("Edit customer", "Ubah pelanggan") : t("Add customer", "Tambah pelanggan")}</h2>
           <p className="mt-2 text-sm leading-6 text-muted">{t("Give a member discount to take a percentage off every sale they make at the POS.", "Beri diskon member untuk memotong persentase dari setiap belanja mereka di kasir.")}</p>
           <div className="mt-6 space-y-4">
@@ -181,6 +204,28 @@ export default function CustomersPage() {
           <button className="primary-btn mt-6 w-full py-4" disabled={isSaving} type="submit">{editingId ? t("Save changes", "Simpan perubahan") : t("Add customer", "Tambah pelanggan")}</button>
           {editingId ? <button className="secondary-btn mt-2 w-full" onClick={cancelEdit} type="button">{t("Cancel", "Batal")}</button> : null}
         </form>
+
+        <form className="surface p-5 sm:p-6" onSubmit={(event) => void handleLoyalty(event)}>
+          <h2 className="text-xl font-semibold text-ink">{t("Loyalty points", "Poin loyalitas")}</h2>
+          <p className="mt-2 text-sm leading-6 text-muted">{t("Customers earn points on every sale and can spend them as a discount at the POS.", "Pelanggan mendapat poin di setiap belanja dan bisa memakainya sebagai diskon di kasir.")}</p>
+          <label className="mt-5 flex items-center gap-3 text-sm font-semibold text-ink">
+            <input checked={loyaltyForm.enabled} type="checkbox" onChange={(event) => setLoyaltyDraft({ ...loyaltyDraft, enabled: event.target.checked })} />
+            {t("Points switched on", "Poin aktif")}
+          </label>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <label className="block text-sm font-semibold text-ink">
+              {t("Spend for 1 point", "Belanja per 1 poin")} ({currency})
+              <input required className="input-field" min="0" step="any" type="number" value={loyaltyForm.spend} onChange={(event) => setLoyaltyDraft({ ...loyaltyDraft, spend: event.target.value })} />
+            </label>
+            <label className="block text-sm font-semibold text-ink">
+              {t("1 point is worth", "Nilai 1 poin")} ({currency})
+              <input required className="input-field" min="0" step="any" type="number" value={loyaltyForm.value} onChange={(event) => setLoyaltyDraft({ ...loyaltyDraft, value: event.target.value })} />
+            </label>
+          </div>
+          {backPct !== null ? <p className="mt-3 text-xs text-muted">{t(`Customers get ${backPct}% of what they spend back as points.`, `Pelanggan mendapat ${backPct}% dari belanjanya kembali sebagai poin.`)}</p> : null}
+          <button className="secondary-btn mt-5 w-full py-3" disabled={isSaving} type="submit">{t("Save points settings", "Simpan pengaturan poin")}</button>
+        </form>
+        </div>
       </div>
     </main>
   );

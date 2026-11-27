@@ -138,12 +138,23 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `page.tsx` | `/` | Dashboard: four stat cards, recent sales, quick links |
 | `login/page.tsx` | `/login` | Sign in or create an account with Supabase |
 | `pos/page.tsx` | `/pos` | The till. Add products (with + / − and a stock limit) or whole bundles, pick a customer (or add one with +), choose a payment method, record the sale. A member's discount comes off the total. If offline, the sale is queued and sent later |
-| `customers/page.tsx` | `/customers` | Customers with phone, notes and member discount %, plus visits, total spent and last visit worked out from sales. Search, add, edit, delete |
+| `customers/page.tsx` | `/customers` | Customers with phone, notes, member discount % and points balance, plus visits, total spent and last visit worked out from sales. Search, add, edit, delete. The Loyalty points card sets how points are earned and what they are worth |
+| `vouchers/page.tsx` | `/vouchers` | Voucher codes: a % or fixed discount, a minimum order and an optional last day. Add, edit, delete, switch off |
+| `shifts/page.tsx` | `/shifts` | Open a shift with the cash in the drawer, record cash in or out, close it by counting. Shows a recap (sales, money by payment method, discounts, tax, unpaid) and past shifts with any cash missing or extra |
+| `debts/page.tsx` | `/debts` | Two tabs: customers who still owe for "pay later" sales, and supplier bills not paid yet. Record payments against either, and add supplier bills |
+| `capital/page.tsx` | `/capital` | Owner only: the owner's own money put in or taken out, with the balance |
+| `settings/page.tsx` | `/settings` | Tax (PPN) added to each sale, rounding of totals, the receipt footer, and for invoices: the business details printed at the top, the default payment details and the default days to pay |
 | `bundles/page.tsx` | `/bundles` | Bundles: a name, a price and the products inside. Shows how much the customer saves; Hide keeps a bundle but takes it off the POS |
 | `catalog/page.tsx` | `/catalog` | Product list with Edit and Delete on each row, one form that both adds and edits (price and cost / HPP), and a Categories card (add, rename, delete). Managers see each product's HPP and margin |
 | `inventory/page.tsx` | `/inventory` | Stock levels, low-stock warning, stock adjustments and their history |
+| `stock-count/page.tsx` | `/stock-count` | Stock counts (stock opname): past and open counts with what was missing or extra, and a form to start a new one for products, materials or both |
+| `stock-count/[countId]/page.tsx` | `/stock-count/<id>` | One count sheet: type what is on each shelf (or **Same** when it matches), see the difference and its value at cost, save as you go, then **Finish count** to set the stock. Filters for items not counted yet and items that differ |
 | `sales/page.tsx` | `/sales` | Sales list with totals for today or the last 50 |
-| `sales/[saleId]/page.tsx` | `/sales/<id>` | One receipt. `[saleId]` in the folder name means "any value here", read with `use(params)` |
+| `sales/[saleId]/page.tsx` | `/sales/<id>` | One receipt, with member discount, points used and points earned. **Print receipt** prints just the receipt; the WhatsApp button opens WhatsApp with the receipt as a message, addressed to the customer's number when there is one. `[saleId]` in the folder name means "any value here", read with `use(params)` |
+| `invoices/page.tsx` | `/invoices` | Invoices and quotes: what is still to collect, what is overdue, open quotes, and the list with filters and search |
+| `invoices/new/page.tsx`, `invoices/[invoiceId]/edit/page.tsx` | `/invoices/new`, `/invoices/<id>/edit` | Both show `invoice-editor.tsx`: customer, dates, product lines at any price, discount, notes, with the total worked out as you type. `?kind=quote` starts a quote |
+| `invoices/[invoiceId]/page.tsx` | `/invoices/<id>` | The printable document, with what can be done next: issue, record a payment, mark a quote sent / accepted / declined, turn a quote into an invoice, edit, delete, print or save as PDF, send on WhatsApp |
+| `invoices/document-badge.ts` | | The status label and colour shown for a document (Draft, Sent, Unpaid, Overdue, Paid, ...) |
 | `analytics/page.tsx` | `/analytics` | Revenue for a chosen period, a seven-day bar chart, payment mix, top receipts |
 | `reports/page.tsx` | `/reports` | Reports for a chosen period: summary (revenue, gross and net profit), profit and loss, sales by product with profit, payment methods, sales by day, stock on hand (retail and cost value), production. Each table exports to CSV, and Print gives a plain version. See section 9 |
 | `pricing/page.tsx` | `/pricing` | Pricing calculator: cost per size, new-bottle and refill prices, bundles. Pure calculation, saves nothing |
@@ -205,7 +216,14 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `catalog/repository.ts` | `refreshCatalog`, `getCachedCatalog`, `createCatalogProduct`, `updateCatalogProduct`, `deleteCatalogProduct`, `getCatalogCategories`, `createCatalogCategory`, `renameCatalogCategory`, `deleteCatalogCategory` | Everything for products and categories. `refreshCatalog` also saves a copy in the browser so the POS works offline |
 | `catalog/demo-products.ts` | `demoProducts` | Four sample perfumes |
 | `sales/repository.ts` | `CartLine`, `cartTotals`, `toSalePayload`, `recordSale` | Cart rows, the subtotal / member discount / total sum, turning a cart into a sale (same product at the same price becomes one item with a quantity), and saving it |
-| `customers/repository.ts` | `getCustomers`, `createCustomer`, `updateCustomer`, `deleteCustomer`, `getCustomerStats` | Customers and their member discount. Stats come from the sales table, so they never drift |
+| `customers/repository.ts` | `getCustomers`, `createCustomer`, `updateCustomer`, `deleteCustomer`, `getCustomerStats`, `getLoyaltySettings`, `saveLoyaltySettings`, `pointsEarned`, `maxRedeemable` | Customers, their member discount and points, and the points rules. Stats come from the sales table, so they never drift |
+| `settings/repository.ts` | `getStoreSettings`, `saveStoreSettings`, `getVouchers`, `createVoucher`, `updateVoucher`, `deleteVoucher`, `voucherProblem`, `findVoucher` | Store settings (checkout and invoices) and vouchers |
+| `invoices/repository.ts` | `getInvoices`, `getInvoice`, `saveInvoice`, `issueInvoice`, `setQuoteStatus`, `deleteInvoice`, `documentTotals`, `paymentState`, `invoiceFromQuote` | Invoices and quotes, and the maths for their totals and payment status |
+| `stock-counts/repository.ts` | `getStockCounts`, `getStockCount`, `startStockCount`, `saveStockCount`, `completeStockCount`, `deleteStockCount`, `lineDifference`, `countSummary` | Stock counts, and the maths for differences and their value at cost |
+| `whatsapp.ts` | `whatsappNumber`, `whatsappLink` | Links that open WhatsApp with a receipt, invoice or quote typed in |
+| `shifts/repository.ts` | `getOpenShift`, `getShifts`, `getShiftDetail`, `openShift`, `addCashMove`, `closeShift`, `summarizeShift` | Cash shifts and the maths for a shift's recap |
+| `debts/repository.ts` | `getReceivables`, `getSalePayments`, `recordSalePayment`, `getPayables`, `createPayable`, `deletePayable`, `payPayable` | Money owed both ways, and payments against it |
+| `capital/repository.ts` | `getCapitalMoves`, `createCapitalMove`, `deleteCapitalMove`, `capitalBalance` | The owner's own money in and out |
 | `bundles/repository.ts` | `getBundles`, `createBundle`, `updateBundle`, `deleteBundle`, `regularPrice`, `bundleLines` | Bundles, and the maths that splits a bundle's price across its products |
 | `sales/history.ts` | `getRecentSales`, `getSaleDetail`, `getSalesInRange` | Read the latest 50 sales, one receipt, or every sale (with its items) between two dates |
 | `reports/summary.ts` | `buildSalesReport`, `buildProfitAndLoss`, `localDateKey`, `startOfLocalDay`, `addDays` | Pure maths: adds loaded sales up into totals, per day, per product and per payment method, with cost of goods and profit; `buildProfitAndLoss` then takes off expenses. No database |
@@ -213,7 +231,7 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `materials/repository.ts` | `getMaterials`, `createMaterial`, `updateMaterial`, `deleteMaterial`, `getSuppliers`, `createSupplier`, `updateSupplier`, `deleteSupplier`, `getMaterialMovements`, `recordMaterialMovement` | Raw materials, suppliers and the material stock log. Stock only changes through `recordMaterialMovement`, so every change is logged |
 | `reports/csv.ts` | `toCsv`, `downloadCsv` | Turns table rows into a `.csv` file the browser downloads |
 | `inventory/repository.ts` | `getInventoryMovements`, `adjustInventory` | Stock history and manual stock changes |
-| `production/calculator.ts` | `calculateProduction` | Pure maths: from bottle counts and costs to litres of liquid, packaging needed and total cost. No database |
+| `production/calculator.ts` | `calculateProduction`, `unitCostsForReceipts`, `blendedCost` | Pure maths: from bottle counts and costs to litres of liquid, packaging needed and total cost; splitting a finished batch's cost over its bottles; averaging a new cost with stock on hand. No database |
 | `production/repository.ts` | `getProductionBatches`, `createProductionBatch`, `completeProductionBatch`, `setProductionBatchStatus`, `deleteProductionBatch` | Load, save, finish, update and delete batches. Each batch carries `requirements` (material needed per kind) |
 | `offline/database.ts` | `offlineDatabase` | The browser database (Dexie). Tables: `pendingSales` (sales waiting to sync), `catalogProducts` (offline copy of the catalog), and the `demo*` tables used by demo mode |
 | `demo/store.ts` | `demoGetCatalog`, `demoRecordSale`, ... | The demo-mode version of every repository function. Mirrors what Supabase does: a sale lowers stock, an adjustment writes a movement, and so on |
@@ -232,6 +250,9 @@ Migrations are SQL files that run in date order to build the database.
 | `20260916000100_inventory_adjustments.sql` | Table `inventory_movements` and `adjust_inventory()`, which changes stock and logs why |
 | `20261126000100_profit_and_expenses.sql` | `products.cost`, `sale_items.unit_cost`, a new `record_sale()` that copies the product's cost into each sale line, and table `expenses` (managers and owners only) |
 | `20261126000300_customers_and_bundles.sql` | Tables `customers` and `bundles`; `sales.customer_id` and `sales.discount`; `record_sale()` replaced to take a customer and a discount (the old version is dropped so there are not two) |
+| `20261126000400_loyalty_and_batch_costing.sql` | Table `loyalty_settings`; `customers.points`; `sales.points_earned`, `points_redeemed`, `points_discount`; `record_sale()` replaced again to handle points (and to refuse a total that does not match its items and discount); `complete_production_batch()` now updates product cost from `unit_cost` |
+| `20261127000100_checkout_shifts_debts.sql` | Tables `store_settings`, `vouchers`, `shifts`, `shift_cash_moves`, `sale_payments`, `payables`, `payable_payments`, `capital_moves`. Sales gain QRIS and transfer, a note, voucher, tax, rounding, `paid_amount`, `owed`, `shift_id` and `due_on`. `record_sale()` replaced again and now checks tax, rounding and the voucher. New functions: `record_sale_payment()`, `open_shift()`, `add_shift_cash_move()`, `close_shift()`, `pay_payable()` |
+| `20261127000200_invoices_and_stock_counts.sql` | Tables `invoices`, `invoice_items`, `stock_counts`, `stock_count_lines`; `store_settings` gains `invoice_header`, `invoice_notes`, `invoice_due_days`. New functions: `save_invoice()`, `issue_invoice()` (records the invoice through `record_sale()`), `set_quote_status()`, `start_stock_count()`, `save_stock_count()`, `complete_stock_count()` |
 | `20261126000200_materials_and_purchasing.sql` | Tables `suppliers`, `materials`, `material_movements`; `record_material_movement()` (changes stock, updates average cost on purchases) and `complete_production_batch()` (uses materials and adds finished stock in one step) |
 
 **Row level security (RLS)** means the database itself checks who is asking. Even if someone bypassed the app, they could not read another shop's data. It is also why the real database returns nothing unless you are signed in.
@@ -261,6 +282,8 @@ CRUD means Create, Read, Update, Delete: the four things you can do to a record.
 | Sale | yes | yes | no | no | `/pos`, `/sales` |
 | Production batch | yes | yes | status | yes | `/production` |
 | Team member | yes | yes | role | yes | `/team` |
+| Invoice / quote | yes | yes | drafts and quotes not answered yet; a quote's status | drafts and quotes only | `/invoices` |
+| Stock count | yes | yes | the counts, until it is finished | counts not finished yet | `/stock-count` |
 
 Some things are left out on purpose:
 
@@ -327,9 +350,58 @@ Sales made before costs were tracked have no cost, so the report warns that prof
 
 **Bundles.** A bundle is a set price for several products. At the POS, adding a bundle adds each product with the price split in proportion to its normal price (`bundleLines`). Example: the Discovery trio is $150 for products normally $68 + $54 + $62 = $184, so each is sold at 150/184 ≈ 81.5% of its price. Stock goes down for each product and each product's profit stays right.
 
-**Still to do.** Product cost is typed in by hand; it is not yet worked out from the batch. Loyalty points or stamp cards, and promo rules like "buy 2 get 1", are not built yet.
+**Product cost from production.** When a batch is finished, the Production page works out what one bottle cost to make (`unitCostsForReceipts`). Each material line is valued at the material's average cost, or at the batch plan's figure if it is not taken from stock. Liquid is shared by volume, 30ml bottles and boxes go to 30ml bottles, vials to 10ml bottles, and labels to every bottle. One-time tools are left out. The product's HPP then becomes the weighted average of the stock it had and the new bottles (`blendedCost`). Example: Fig No. 12 had 6 bottles at $22.00; 30 new bottles at $1.96 make it (6 × 22 + 30 × 1.96) ÷ 36 = $5.30. Untick the box to leave costs alone.
 
-## 11. How to do common things
+**Loyalty points.** Set on the Customers page: how much spend earns one point, and what one point is worth. With Rp 10,000 per point and Rp 100 per point, customers get 1% back. At the POS, a chosen customer's balance is shown and the cashier can spend some or all of it; the points' value comes off after the member discount. Every sale to a customer earns points on what was actually paid. The database checks the balance and works out the points again, so a balance cannot go below zero.
+
+**Still to do.** Stamp cards and promo rules like "buy 2 get 1" are not built yet.
+
+## 11. Money in rupiah, checkout, shifts and debts
+
+These follow what Randu offers (checked in its app, feature by feature) and what a shop selling in Indonesia needs at the till.
+
+**Money is stored in rupiah.** Every amount in the database and the demo store is rupiah, the currency Vinoux buys and sells in. Choosing USD only changes what is shown, converted at today's rate, so a price of Rp 249.000 stays Rp 249.000 however the rate moves. `formatMoney`, `convertInput` and `parseInput` in `locale.tsx` do the converting. Demo data saved before this was converted once, at Rp 16.000 per $1 (see version 10 in `offline/database.ts`).
+
+**The order a sale is worked out in** (`cartTotals` in `sales/repository.ts`, checked again by `record_sale`):
+
+1. Items, at their price (or their share of a bundle's price)
+2. Minus the member discount (a % of the items)
+3. Minus the voucher (a % or a fixed amount, of what is left)
+4. Minus points spent
+5. Plus tax (PPN %) on what is left after all discounts
+6. Rounded to the nearest Rp 100, 500 or 1.000, if switched on
+
+Example with 11% tax and rounding to Rp 1.000: Rp 349.000 − voucher 10% (Rp 34.900) = Rp 314.100; + tax Rp 34.551 = Rp 348.651; rounded up by Rp 349 to Rp 349.000.
+
+**Tax is not revenue.** It is collected for the tax office, so reports take it out of revenue and show it separately. Points are also earned on what was spent before tax.
+
+**Pay later.** With a customer chosen, "Pay later" records the sale (stock goes down) with nothing paid. It then shows on the Debts page and on the receipt as still to pay, until payments (`recordSalePayment`) cover it. Every payment, at the till or later, is a row in `sale_payments`. That is what shift recaps add up, so money is counted on the day it actually arrives.
+
+**Shifts.** Opening a shift records the cash already in the drawer. Sales and payments while it is open are linked to it. Closing works out what should be in the drawer (opening cash + cash payments + cash in − cash out) and compares it with what was counted. Selling without an open shift still works; those sales are just not in any recap.
+
+**Supplier bills.** Add a bill on the Debts page, or tick "Not paid yet" when recording a material purchase: the stock and average cost are updated straight away, and the bill waits on the Debts page until it is paid.
+
+**Put aside.** "Put aside" at the POS keeps the current cart on this device (`heldSales`), so the next customer can be served. It is not sent to the database.
+
+**Still to do:** see the end of section 12.
+
+## 12. Invoices, quotes and stock counts
+
+Both follow Randu's Invoice and Stock Opname screens, shaped for how Vinoux sells: invoice lines are products from the catalog, so an issued invoice moves stock like a sale.
+
+**Quotes and invoices** (`/invoices`). Each has a number (QUO-2026-0001, INV-2026-0001, counted again from 1 each year), a customer, product lines at any price (for example a reseller price), a discount (% or rupiah), notes, a date and a due date. For a quote the due date is how long the prices hold. Tax uses the rate in Settings, where the business details printed at the top, the default payment details and the default days to pay are set too. Choosing a member fills in their member discount.
+
+- A quote never touches stock. Mark it sent, accepted or declined. **Turn into invoice** copies it into a new draft invoice dated today and marks the quote accepted.
+- A draft invoice can be changed or deleted freely. **Issue invoice** (`issue_invoice`, one transaction) records it through `record_sale` as a "pay later" sale for the customer: stock goes down, the customer owes the total on the Debts page, points are earned as on any sale, and reports count it on the day it is issued. The invoice keeps the tax and total it was issued with. If there is not enough stock, nothing happens and the product is named.
+- Payments are recorded on the invoice (or on the Debts page, or the receipt) with `recordSalePayment`, so they show in shift recaps like any other payment. The status follows them: Unpaid, Partly paid, Paid, or Overdue after the due date.
+- An issued invoice cannot be changed or deleted, because it is a sale. There is no credit note yet.
+- Lines are products only. Charges such as delivery are not a line type yet.
+
+**Stock counts** (`/stock-count`). Starting a count makes a sheet with a line for every active product and/or every material. Type what is on the shelf and **Save counts** as you go; **Same** copies the system number when the shelf matches. Nothing changes until the count is finished, and the differences shown compare with the stock right now. **Finish count** (`complete_stock_count`, one transaction) sets each counted item's stock to the count, logs every difference (products as `stock_take` in `/inventory`, materials as `adjustment`, shown as "Stock take", in `/materials`) and keeps the stock and unit cost of that moment on the sheet, so it reads the same later. Lines left empty are not changed. The value of the differences is worked out at cost (HPP for products, average cost for materials). It is shown on the sheet but not yet put into the profit and loss report.
+
+**Still to do (seen in Randu, not built yet):** staff attendance and payroll, several warehouses or branches, a full accounting journal with balance sheet, an online store, stamp cards, customer tiers and price levels per product, consignment and partner commissions.
+
+## 13. How to do common things
 
 - **Add a page:** create `src/app/<name>/page.tsx`, start it with `<AppNav title="..." />`, then add it to `navGroups` in `src/components/app-sidebar.tsx`. If it should be restricted, also add its path to `roleCanAccess` in `src/lib/supabase/proxy.ts`.
 - **Add a new kind of data:** write a migration for the table, add a repository function in `src/lib`, add the matching function in `src/lib/demo/store.ts` (and a table in `src/lib/offline/database.ts`), then call the repository function from the page.

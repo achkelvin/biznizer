@@ -1,17 +1,36 @@
 import { demoGetRecentSales, demoGetSaleDetail, demoGetSalesInRange } from "@/lib/demo/store";
 import { getStoreId, isAuthDisabled } from "@/lib/env";
+import type { PaymentMethod } from "@/lib/sales/repository";
 import { createClient } from "@/lib/supabase/client";
 
 export type SaleRecord = {
   id: string;
   total: number;
-  paymentMethod: "cash" | "card" | "other";
+  paymentMethod: PaymentMethod;
   createdAt: string;
   /** Missing on sales made before customers were tracked. */
   customerId?: string | null;
   customerName?: string | null;
-  /** Amount taken off the items (USD). total is already after it. */
+  /** Amount taken off the items (rupiah): member discount plus points. total is already after it. */
   discount?: number;
+  /** Only filled in for a single receipt. */
+  customerPhone?: string | null;
+  pointsEarned?: number;
+  pointsRedeemed?: number;
+  /** The part of discount that came from points. */
+  pointsDiscount?: number;
+  note?: string;
+  voucherCode?: string | null;
+  /** The part of discount that came from the voucher. */
+  voucherDiscount?: number;
+  /** PPN collected. Not revenue: it is passed on to the tax office. */
+  tax?: number;
+  rounding?: number;
+  /** How much of total has been paid. Missing on older sales, which were all paid at the till. */
+  paidAmount?: number;
+  /** For pay later: when the customer promised to pay, YYYY-MM-DD. */
+  dueOn?: string | null;
+  shiftId?: string | null;
 };
 
 export type SaleDetail = SaleRecord & {
@@ -28,10 +47,21 @@ export type SaleDetail = SaleRecord & {
 type SaleRow = {
   id: string;
   total: number | string;
-  payment_method: "cash" | "card" | "other";
+  payment_method: PaymentMethod;
   created_at: string;
   customer_id: string | null;
   discount: number | string | null;
+  points_earned?: number | null;
+  points_redeemed?: number | null;
+  points_discount?: number | string | null;
+  note?: string | null;
+  voucher_code?: string | null;
+  voucher_discount?: number | string | null;
+  tax?: number | string | null;
+  rounding?: number | string | null;
+  paid_amount?: number | string | null;
+  due_on?: string | null;
+  shift_id?: string | null;
 };
 
 export async function getRecentSales(): Promise<SaleRecord[]> {
@@ -41,7 +71,7 @@ export async function getRecentSales(): Promise<SaleRecord[]> {
 
   const { data, error } = await createClient()
     .from("sales")
-    .select("id, total, payment_method, created_at, customer_id, discount")
+    .select("id, total, payment_method, created_at, customer_id, discount, tax, paid_amount")
     .eq("store_id", storeId)
     .order("created_at", { ascending: false })
     .limit(50);
@@ -55,6 +85,8 @@ export async function getRecentSales(): Promise<SaleRecord[]> {
     createdAt: sale.created_at,
     customerId: sale.customer_id,
     discount: Number(sale.discount ?? 0),
+    tax: Number(sale.tax ?? 0),
+    paidAmount: Number(sale.paid_amount ?? sale.total),
   }));
 }
 
@@ -66,7 +98,7 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
   const supabase = createClient();
   const { data: sale, error: saleError } = await supabase
     .from("sales")
-    .select("id, total, payment_method, created_at, customer_id, discount")
+    .select("id, total, payment_method, created_at, customer_id, discount, points_earned, points_redeemed, points_discount, note, voucher_code, voucher_discount, tax, rounding, paid_amount, due_on, shift_id")
     .eq("store_id", storeId)
     .eq("id", saleId)
     .maybeSingle();
@@ -90,7 +122,7 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
 
   const productNames = new Map((products ?? []).map((product) => [product.id, product.name]));
   const typedSale = sale as SaleRow;
-  const { data: customerRow } = typedSale.customer_id ? await supabase.from("customers").select("name").eq("id", typedSale.customer_id).maybeSingle() : { data: null };
+  const { data: customerRow } = typedSale.customer_id ? await supabase.from("customers").select("name, phone").eq("id", typedSale.customer_id).maybeSingle() : { data: null };
 
   return {
     id: typedSale.id,
@@ -100,6 +132,18 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
     customerId: typedSale.customer_id,
     customerName: customerRow?.name ?? null,
     discount: Number(typedSale.discount ?? 0),
+    customerPhone: customerRow?.phone ?? null,
+    pointsEarned: Number(typedSale.points_earned ?? 0),
+    pointsRedeemed: Number(typedSale.points_redeemed ?? 0),
+    pointsDiscount: Number(typedSale.points_discount ?? 0),
+    note: typedSale.note ?? "",
+    voucherCode: typedSale.voucher_code ?? null,
+    voucherDiscount: Number(typedSale.voucher_discount ?? 0),
+    tax: Number(typedSale.tax ?? 0),
+    rounding: Number(typedSale.rounding ?? 0),
+    paidAmount: Number(typedSale.paid_amount ?? typedSale.total),
+    dueOn: typedSale.due_on ?? null,
+    shiftId: typedSale.shift_id ?? null,
     items: (itemRows ?? []).map((item) => ({
       productId: item.product_id,
       productName: productNames.get(item.product_id) ?? "Deleted product",
@@ -127,7 +171,7 @@ export async function getSalesInRange(from: Date, to: Date): Promise<SaleDetail[
   for (let page = 0; ; page += 1) {
     const { data, error } = await supabase
       .from("sales")
-      .select("id, total, payment_method, created_at, customer_id, discount")
+      .select("id, total, payment_method, created_at, customer_id, discount, tax, paid_amount")
       .eq("store_id", storeId)
       .gte("created_at", from.toISOString())
       .lt("created_at", to.toISOString())
@@ -168,5 +212,5 @@ export async function getSalesInRange(from: Date, to: Date): Promise<SaleDetail[
     itemsBySale.set(item.sale_id, list);
   }
 
-  return sales.map((sale) => ({ id: sale.id, total: Number(sale.total), paymentMethod: sale.payment_method, createdAt: sale.created_at, customerId: sale.customer_id, discount: Number(sale.discount ?? 0), items: itemsBySale.get(sale.id) ?? [] }));
+  return sales.map((sale) => ({ id: sale.id, total: Number(sale.total), paymentMethod: sale.payment_method, createdAt: sale.created_at, customerId: sale.customer_id, discount: Number(sale.discount ?? 0), tax: Number(sale.tax ?? 0), paidAmount: Number(sale.paid_amount ?? sale.total), items: itemsBySale.get(sale.id) ?? [] }));
 }

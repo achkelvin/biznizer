@@ -2,13 +2,19 @@ import Dexie, { type EntityTable } from "dexie";
 
 import type { CatalogProduct } from "@/lib/catalog/types";
 import type { Bundle } from "@/lib/bundles/repository";
-import type { Customer } from "@/lib/customers/repository";
+import type { CapitalMove } from "@/lib/capital/repository";
+import type { Payable, PayablePayment } from "@/lib/debts/repository";
+import type { StoreSettings, Voucher } from "@/lib/settings/repository";
+import type { CashMove, SalePayment, Shift } from "@/lib/shifts/repository";
+import type { Customer, LoyaltySettings } from "@/lib/customers/repository";
 import type { Expense } from "@/lib/expenses/repository";
 import type { Material, MaterialMovement, Supplier } from "@/lib/materials/repository";
 import type { InventoryMovement } from "@/lib/inventory/repository";
+import type { Invoice } from "@/lib/invoices/repository";
+import type { StockCount } from "@/lib/stock-counts/repository";
 import type { ProductionBatch } from "@/lib/production/repository";
 import type { SaleDetail } from "@/lib/sales/history";
-import type { SalePayload } from "@/lib/sales/repository";
+import type { HeldSale, SalePayload } from "@/lib/sales/repository";
 import type { TeamMember } from "@/lib/supabase/auth";
 
 export type PendingSale = {
@@ -17,6 +23,9 @@ export type PendingSale = {
   payload: SalePayload;
   syncStatus: "pending" | "syncing" | "failed";
 };
+
+/** The rate used once, when stored money switched from US dollars to rupiah (version 10). */
+const USD_TO_IDR_AT_SWITCH = 16000;
 
 export class BiznizerDatabase extends Dexie {
   pendingSales!: EntityTable<PendingSale, "id">;
@@ -34,6 +43,19 @@ export class BiznizerDatabase extends Dexie {
   demoMaterialMovements!: EntityTable<MaterialMovement, "id">;
   demoCustomers!: EntityTable<Customer, "id">;
   demoBundles!: EntityTable<Bundle, "id">;
+  demoSettings!: EntityTable<LoyaltySettings & { id: string }, "id">;
+  demoStoreSettings!: EntityTable<StoreSettings & { id: string }, "id">;
+  demoVouchers!: EntityTable<Voucher, "id">;
+  demoShifts!: EntityTable<Shift, "id">;
+  demoCashMoves!: EntityTable<CashMove, "id">;
+  demoPayments!: EntityTable<SalePayment, "id">;
+  demoPayables!: EntityTable<Payable, "id">;
+  demoPayablePayments!: EntityTable<PayablePayment, "id">;
+  demoCapital!: EntityTable<CapitalMove, "id">;
+  demoInvoices!: EntityTable<Invoice, "id">;
+  demoStockCounts!: EntityTable<StockCount, "id">;
+  // Sales put aside at the POS. Kept on this device in both modes.
+  heldSales!: EntityTable<HeldSale, "id">;
 
   constructor() {
     super("biznizer");
@@ -62,6 +84,46 @@ export class BiznizerDatabase extends Dexie {
     this.version(8).stores({
       demoCustomers: "id, name",
       demoBundles: "id, name",
+    });
+    this.version(9).stores({
+      demoSettings: "id",
+    });
+
+    // Version 10: money is now stored in rupiah instead of US dollars. Demo data saved before
+    // this is converted once at a fixed Rp 16.000 per $1, so it stays the same size it was.
+    this.version(10).upgrade(async (tx) => {
+      const toIdr = (value: unknown) => (typeof value === "number" ? Math.round(value * USD_TO_IDR_AT_SWITCH) : value);
+      const items = (rows: unknown) => (Array.isArray(rows) ? rows.map((row) => ({ ...row, unitPrice: toIdr(row.unitPrice), unitCost: toIdr(row.unitCost) })) : rows);
+      // The offline copy of the live catalog is simply refetched.
+      await tx.table("catalogProducts").clear();
+      await tx.table("demoProducts").toCollection().modify((row) => { row.price = toIdr(row.price); row.cost = toIdr(row.cost); });
+      await tx.table("demoSales").toCollection().modify((row) => { row.total = toIdr(row.total); row.discount = toIdr(row.discount); row.pointsDiscount = toIdr(row.pointsDiscount); row.items = items(row.items); });
+      await tx.table("pendingSales").toCollection().modify((row) => { row.payload = { ...row.payload, total: toIdr(row.payload.total), discount: toIdr(row.payload.discount), items: items(row.payload.items) }; });
+      await tx.table("demoExpenses").toCollection().modify((row) => { row.amount = toIdr(row.amount); });
+      // Per-unit material costs are small (an ml of alcohol), so they keep two decimals.
+      await tx.table("demoMaterials").toCollection().modify((row) => { row.avgCost = Math.round(row.avgCost * USD_TO_IDR_AT_SWITCH * 100) / 100; });
+      await tx.table("demoMaterialMovements").toCollection().modify((row) => { row.unitCost = Math.round(row.unitCost * USD_TO_IDR_AT_SWITCH * 100) / 100; });
+      await tx.table("demoBatches").toCollection().modify((row) => {
+        row.totalCost = toIdr(row.totalCost);
+        if (row.plannedCosts) row.plannedCosts = Object.fromEntries(Object.entries(row.plannedCosts).map(([kind, value]) => [kind, toIdr(value)]));
+      });
+      await tx.table("demoBundles").toCollection().modify((row) => { row.price = toIdr(row.price); });
+      await tx.table("demoSettings").toCollection().modify((row) => { if (row.id === "loyalty") { row.spendPerPoint = toIdr(row.spendPerPoint); row.pointValue = toIdr(row.pointValue); } });
+    });
+    this.version(11).stores({
+      demoStoreSettings: "id",
+      demoVouchers: "id, code",
+      demoShifts: "id, openedAt",
+      demoCashMoves: "id, shiftId",
+      demoPayments: "id, saleId, shiftId",
+      demoPayables: "id, createdAt",
+      demoPayablePayments: "id, payableId",
+      demoCapital: "id, movedOn",
+      heldSales: "id, createdAt",
+    });
+    this.version(12).stores({
+      demoInvoices: "id, createdAt",
+      demoStockCounts: "id, createdAt",
     });
   }
 }

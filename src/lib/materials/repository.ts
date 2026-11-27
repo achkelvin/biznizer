@@ -46,7 +46,7 @@ export type Material = {
   kind: MaterialKind;
   unit: MaterialUnit;
   stock: number;
-  /** Weighted average cost of one unit (USD). */
+  /** Weighted average cost of one unit (rupiah). */
   avgCost: number;
   lowStockAt: number;
 };
@@ -75,7 +75,7 @@ export type MovementInput = {
   materialId: string;
   quantityDelta: number;
   reason: MovementReason;
-  /** Required for purchases: price paid per unit, USD. */
+  /** Required for purchases: price paid per unit, rupiah. */
   unitCost?: number;
   supplierId?: string | null;
   reference?: string;

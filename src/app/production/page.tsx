@@ -3,14 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { AppNav } from "@/components/top-nav";
-import { calculateProduction, type ProductionInputs } from "@/lib/production/calculator";
+import { blendedCost, calculateProduction, unitCostsForReceipts, type ProductionInputs, type ReceiptSize } from "@/lib/production/calculator";
 import { refreshCatalog } from "@/lib/catalog/repository";
 import type { CatalogProduct } from "@/lib/catalog/types";
 import { getMaterials, materialKindLabels, type Material, type MaterialKind } from "@/lib/materials/repository";
 import { completeProductionBatch, createProductionBatch, deleteProductionBatch, getProductionBatches, setProductionBatchStatus, type ProductionBatch } from "@/lib/production/repository";
 import { text, useLocale, type Text } from "@/lib/locale";
 
-const initialInputs: ProductionInputs = { name: "New production batch", numScents: 1, qty30: 30, qty10: 20, concentration: 18, buffer: 10, topPct: 20, heartPct: 50, basePct: 30, oilCostPerMl: 0.09, alcoholCostPerL: 9.5, bottle30Cost: 0.6, bottle10Cost: 0.25, labelCost: 0.1, boxCost: 0.3, packagingBuffer: 15, toolsCost: 14, includeTools: true };
+const initialInputs: ProductionInputs = { name: "New production batch", numScents: 1, qty30: 30, qty10: 20, concentration: 18, buffer: 10, topPct: 20, heartPct: 50, basePct: 30, oilCostPerMl: 1500, alcoholCostPerL: 150000, bottle30Cost: 9000, bottle10Cost: 4000, labelCost: 1500, boxCost: 5000, packagingBuffer: 15, toolsCost: 200000, includeTools: true };
 
 type NumericKey = Exclude<keyof ProductionInputs, "name" | "includeTools">;
 const numericFields: Array<{ key: NumericKey; label: string; idLabel: string; suffix: string }> = [
@@ -24,17 +24,19 @@ const statusNames: Record<ProductionBatch["status"], Text> = { planned: text("Pl
 const suffixNames: Record<string, Text> = { scents: text("scents", "aroma"), units: text("units", "unit"), "% oil": text("% oil", "% minyak") };
 
 type ConsumptionDraft = { kind: MaterialKind; required: number; materialId: string; quantity: string };
-type ReceiptDraft = { key: string; productId: string; quantity: string };
+type ReceiptDraft = { key: string; productId: string; quantity: string; size: ReceiptSize };
 
 /** Finishing a batch: pick which materials it used and which products the finished bottles go to. */
 function FinishBatchPanel({ batch, onCancel, onDone }: { batch: ProductionBatch; onCancel: () => void; onDone: (message: Text) => void }) {
-  const { locale, t, tx } = useLocale();
+  const { locale, formatMoney, t, tx } = useLocale();
   const [materials, setMaterials] = useState<Material[]>([]);
   const [products, setProducts] = useState<CatalogProduct[]>([]);
   const [consumptions, setConsumptions] = useState<ConsumptionDraft[]>([]);
   const [receipts, setReceipts] = useState<ReceiptDraft[]>([]);
   const [error, setError] = useState<Text | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  // On by default: finishing a batch is when a product's real cost becomes known.
+  const [updateCosts, setUpdateCosts] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -48,10 +50,10 @@ function FinishBatchPanel({ batch, onCancel, onDone }: { batch: ProductionBatch;
       const plan = batch.plan;
       const rows: ReceiptDraft[] = [];
       for (let scent = 0; scent < (plan?.numScents ?? 1); scent += 1) {
-        if (plan?.qty30) rows.push({ key: `${scent}-30`, productId: "", quantity: String(plan.qty30) });
-        if (plan?.qty10) rows.push({ key: `${scent}-10`, productId: "", quantity: String(plan.qty10) });
+        if (plan?.qty30) rows.push({ key: `${scent}-30`, productId: "", quantity: String(plan.qty30), size: 30 });
+        if (plan?.qty10) rows.push({ key: `${scent}-10`, productId: "", quantity: String(plan.qty10), size: 10 });
       }
-      setReceipts(rows.length > 0 ? rows : [{ key: "0", productId: "", quantity: String(batch.totalUnits) }]);
+      setReceipts(rows.length > 0 ? rows : [{ key: "0", productId: "", quantity: String(batch.totalUnits), size: 30 }]);
     }).catch((loadError: unknown) => { if (active) setError(loadError instanceof Error ? text(loadError.message) : text("Could not load materials.", "Gagal memuat bahan.")); });
     return () => { active = false; };
   }, [batch]);
@@ -61,12 +63,21 @@ function FinishBatchPanel({ batch, onCancel, onDone }: { batch: ProductionBatch;
   const updateReceipt = (index: number, patch: Partial<ReceiptDraft>) => setReceipts((current) => current.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)));
   const units = receipts.reduce((sum, row) => sum + (row.productId ? Number(row.quantity) || 0 : 0), 0);
 
+  // What one line of materials cost: taken from stock at its average cost, or the batch plan when not taken from stock.
+  const lineCost = (row: ConsumptionDraft) => {
+    const material = materials.find((item) => item.id === row.materialId);
+    return material ? (Number(row.quantity) || 0) * material.avgCost : batch.plannedCosts?.[row.kind] ?? 0;
+  };
+  const kindCosts: Partial<Record<MaterialKind, number>> = {};
+  for (const row of consumptions) kindCosts[row.kind] = (kindCosts[row.kind] ?? 0) + lineCost(row);
+  const unitCosts = unitCostsForReceipts(kindCosts, receipts.map((row) => ({ size: row.size, quantity: row.productId ? Number(row.quantity) || 0 : 0 })));
+
   async function finish() {
     setIsSaving(true);
     setError(null);
     try {
-      await completeProductionBatch(batch.id, consumptions.map((row) => ({ materialId: row.materialId, quantity: Number(row.quantity) || 0 })), receipts.map((row) => ({ productId: row.productId, quantity: Number(row.quantity) || 0 })));
-      onDone(text(`${batch.name} finished: ${units} units added to stock.`, `${batch.name} selesai: ${units} unit masuk stok.`));
+      await completeProductionBatch(batch.id, consumptions.map((row) => ({ materialId: row.materialId, quantity: Number(row.quantity) || 0 })), receipts.map((row, index) => ({ productId: row.productId, quantity: Number(row.quantity) || 0, unitCost: updateCosts ? Math.round((unitCosts[index] ?? 0) * 100) / 100 : undefined })));
+      onDone(updateCosts ? text(`${batch.name} finished: ${units} units added to stock, product costs updated.`, `${batch.name} selesai: ${units} unit masuk stok, HPP produk diperbarui.`) : text(`${batch.name} finished: ${units} units added to stock.`, `${batch.name} selesai: ${units} unit masuk stok.`));
     } catch (finishError) {
       setError(finishError instanceof Error ? text(finishError.message) : text("Could not finish the batch.", "Gagal menyelesaikan batch."));
     } finally {
@@ -97,7 +108,8 @@ function FinishBatchPanel({ batch, onCancel, onDone }: { batch: ProductionBatch;
                       </select>
                       <input aria-label={t("Quantity used", "Jumlah terpakai")} className="field min-w-0 px-2 py-2 text-sm outline-none" disabled={!row.materialId} min="0" step="any" type="number" value={row.quantity} onChange={(event) => updateConsumption(index, { quantity: event.target.value })} />
                     </div>
-                    {short ? <p className="mt-1 text-xs font-semibold text-brand-strong">{t(`Only ${amount(material.stock)} ${material.unit} in stock.`, `Stok hanya ${amount(material.stock)} ${material.unit}.`)}</p> : null}
+                        <p className="mt-1 text-xs text-muted">{t("Cost", "Biaya")} {formatMoney(lineCost(row))}{material ? "" : t(" (from the batch plan)", " (dari rencana batch)")}</p>
+                {short ? <p className="mt-1 text-xs font-semibold text-brand-strong">{t(`Only ${amount(material.stock)} ${material.unit} in stock.`, `Stok hanya ${amount(material.stock)} ${material.unit}.`)}</p> : null}
                   </div>
                 );
               })}
@@ -108,19 +120,34 @@ function FinishBatchPanel({ batch, onCancel, onDone }: { batch: ProductionBatch;
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-muted">{t("Finished bottles to stock", "Botol jadi ke stok")}</p>
           <div className="mt-3 space-y-2">
-            {receipts.map((row, index) => (
-              <div className="grid grid-cols-[minmax(0,1fr)_90px_32px] gap-2" key={row.key}>
+            {receipts.map((row, index) => {
+              const product = products.find((item) => item.id === row.productId);
+              const received = Number(row.quantity) || 0;
+              return (
+              <div key={row.key}>
+              <div className="grid grid-cols-[minmax(0,1fr)_76px_72px_32px] gap-2">
                 <select aria-label={t("Product", "Produk")} className="field min-w-0 px-2 py-2 text-sm outline-none" value={row.productId} onChange={(event) => updateReceipt(index, { productId: event.target.value })}>
                   <option value="">{t("Choose product", "Pilih produk")}</option>
                   {products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
                 </select>
+                <select aria-label={t("Bottle size", "Ukuran botol")} className="field min-w-0 px-2 py-2 text-sm outline-none" value={row.size} onChange={(event) => updateReceipt(index, { size: Number(event.target.value) as ReceiptSize })}>
+                  <option value={30}>30ml</option>
+                  <option value={10}>10ml</option>
+                </select>
                 <input aria-label={t("Units", "Unit")} className="field min-w-0 px-2 py-2 text-sm outline-none" min="0" step="1" type="number" value={row.quantity} onChange={(event) => updateReceipt(index, { quantity: event.target.value })} />
                 <button aria-label={t("Remove row", "Hapus baris")} className="field text-brand-strong" onClick={() => setReceipts((current) => current.filter((_, rowIndex) => rowIndex !== index))} type="button">×</button>
               </div>
-            ))}
+              {updateCosts && product && received > 0 ? <p className="mt-1 text-xs text-muted">HPP {formatMoney(unitCosts[index] ?? 0)} / {t("bottle", "botol")} · {t("product cost", "HPP produk")} {formatMoney(product.cost ?? 0)} → <strong className="text-ink">{formatMoney(blendedCost(product.cost ?? 0, product.stock, received, unitCosts[index] ?? 0))}</strong></p> : null}
+              </div>
+              );
+            })}
           </div>
-          <button className="mt-2 rounded-lg bg-white/60 px-3 py-2 text-xs font-semibold text-brand-strong" onClick={() => setReceipts((current) => [...current, { key: crypto.randomUUID(), productId: "", quantity: "" }])} type="button">+ {t("Add product", "Tambah produk")}</button>
+          <button className="mt-2 rounded-lg bg-white/60 px-3 py-2 text-xs font-semibold text-brand-strong" onClick={() => setReceipts((current) => [...current, { key: crypto.randomUUID(), productId: "", quantity: "", size: 30 }])} type="button">+ {t("Add product", "Tambah produk")}</button>
           <p className="mt-3 text-sm text-muted">{t(`${units} units will be added to stock.`, `${units} unit akan masuk stok.`)}</p>
+          <label className="mt-4 flex items-start gap-3 text-sm font-semibold text-ink">
+            <input checked={updateCosts} className="mt-1" type="checkbox" onChange={(event) => setUpdateCosts(event.target.checked)} />
+            <span>{t("Update each product's cost (HPP) from this batch", "Perbarui HPP tiap produk dari batch ini")}<span className="mt-1 block text-xs font-normal leading-5 text-muted">{t("Liquid is shared by volume; 30ml bottles and boxes go to 30ml bottles, vials to 10ml, labels to every bottle. The new cost is averaged with the stock already on hand. One-time tools are left out.", "Cairan dibagi menurut volume; botol 30ml dan kotak ke botol 30ml, vial ke 10ml, label ke semua botol. HPP baru dirata-rata dengan stok yang sudah ada. Peralatan satu kali tidak dihitung.")}</span></span>
+          </label>
         </div>
       </div>
 

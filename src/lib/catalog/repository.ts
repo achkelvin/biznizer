@@ -31,7 +31,7 @@ export type CatalogProductChanges = {
   name: string;
   sku: string;
   price: number;
-  /** Cost of one unit (HPP), in USD. */
+  /** Cost of one unit (HPP), in rupiah. */
   cost: number;
   categoryId: string | null;
 };

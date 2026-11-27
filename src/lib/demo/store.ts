@@ -8,16 +8,23 @@
 import { demoProducts } from "@/lib/catalog/demo-products";
 import type { CatalogCategory, CatalogProductChanges, NewCatalogProduct } from "@/lib/catalog/repository";
 import type { Bundle, BundleInput } from "@/lib/bundles/repository";
+import type { CapitalInput, CapitalMove } from "@/lib/capital/repository";
+import type { Payable, PayableInput, Receivable } from "@/lib/debts/repository";
+import { localDateKey } from "@/lib/reports/summary";
+import { DEFAULT_SETTINGS, voucherProblem, type StoreSettings, type Voucher, type VoucherInput } from "@/lib/settings/repository";
+import type { Shift, ShiftDetail, SalePayment } from "@/lib/shifts/repository";
 import type { CatalogProduct } from "@/lib/catalog/types";
-import type { Customer, CustomerInput, CustomerSale } from "@/lib/customers/repository";
+import { pointsEarned, type Customer, type CustomerInput, type CustomerSale, type LoyaltySettings } from "@/lib/customers/repository";
 import type { Expense, ExpenseInput } from "@/lib/expenses/repository";
 import type { InventoryMovement } from "@/lib/inventory/repository";
+import { documentTotals, type DocumentKind, type Invoice, type InvoiceInput, type InvoiceLine, type InvoiceView, type QuoteStatus } from "@/lib/invoices/repository";
+import { sortLines, type StockCount, type StockCountLine } from "@/lib/stock-counts/repository";
 import { offlineDatabase } from "@/lib/offline/database";
-import type { ProductionInputs, ProductionResults } from "@/lib/production/calculator";
+import { blendedCost, type ProductionInputs, type ProductionResults } from "@/lib/production/calculator";
 import type { Material, MaterialInput, MaterialMovement, MovementInput, Supplier, SupplierInput } from "@/lib/materials/repository";
 import { batchRequirements, type BatchConsumption, type BatchReceipt, type ProductionBatch } from "@/lib/production/repository";
 import type { SaleDetail, SaleRecord } from "@/lib/sales/history";
-import type { SalePayload } from "@/lib/sales/repository";
+import type { PaymentMethod, SalePayload } from "@/lib/sales/repository";
 import type { StoreRole, TeamMember } from "@/lib/supabase/auth";
 
 export const DEMO_ROLE: StoreRole = "owner";
@@ -102,7 +109,7 @@ export async function demoDeleteCategory(categoryId: string) {
 // ---------- Sales ----------
 
 export async function demoRecordSale(payload: SalePayload) {
-  await db.transaction("rw", db.demoProducts, db.demoSales, db.demoCustomers, async () => {
+  await db.transaction("rw", [db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoVouchers, db.demoShifts, db.demoPayments], async () => {
     if (await db.demoSales.get(payload.saleId)) return; // Already recorded, e.g. a retried sync.
 
     const items: SaleDetail["items"] = [];
@@ -116,17 +123,50 @@ export async function demoRecordSale(payload: SalePayload) {
 
     const customer = payload.customerId ? await db.demoCustomers.get(payload.customerId) : undefined;
     if (payload.customerId && !customer) throw new Error("Customer not found.");
-    await db.demoSales.put({ id: payload.saleId, total: payload.total, paymentMethod: payload.paymentMethod, createdAt: new Date().toISOString(), items, customerId: customer?.id ?? null, customerName: customer?.name ?? null, discount: payload.discount ?? 0 });
+
+    // Same voucher and pay-later rules as record_sale in Supabase.
+    const itemsTotal = payload.items.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
+    if (payload.voucherCode) {
+      const voucher = (await db.demoVouchers.toArray()).find((row) => row.code.toUpperCase() === payload.voucherCode?.toUpperCase());
+      if (voucherProblem(voucher, itemsTotal, localDateKey(new Date()))) throw new Error(`Voucher ${payload.voucherCode} cannot be used on this sale.`);
+    }
+    const paid = payload.paid !== false;
+    if (!paid && !customer) throw new Error("Pay later needs a customer.");
+    const shift = await findOpenShift();
+
+    // Same points rules as record_sale in Supabase.
+    const loyalty = await readLoyalty();
+    const redeemed = payload.pointsRedeemed ?? 0;
+    const balance = customer?.points ?? 0;
+    if (redeemed > 0) {
+      if (!customer) throw new Error("Points can only be used by a customer.");
+      if (!loyalty.enabled) throw new Error("Loyalty points are switched off.");
+      if (balance < redeemed) throw new Error(`${customer.name} only has ${balance} points.`);
+    }
+    const pointsDiscount = redeemed > 0 ? roundMoney(redeemed * loyalty.pointValue) : 0;
+    // Points are earned on what was spent, not on the tax.
+    const earned = customer ? pointsEarned(payload.total - (payload.tax ?? 0), loyalty) : 0;
+    if (customer && (redeemed > 0 || earned > 0)) await db.demoCustomers.update(customer.id, { points: balance - redeemed + earned });
+
+    await db.demoSales.put({ id: payload.saleId, total: payload.total, paymentMethod: payload.paymentMethod, createdAt: new Date().toISOString(), items, customerId: customer?.id ?? null, customerName: customer?.name ?? null, discount: payload.discount ?? 0, pointsEarned: earned, pointsRedeemed: redeemed, pointsDiscount,
+      note: payload.note ?? "", voucherCode: payload.voucherCode ?? null, voucherDiscount: payload.voucherDiscount ?? 0, tax: payload.tax ?? 0, rounding: payload.rounding ?? 0,
+      paidAmount: paid ? payload.total : 0, dueOn: paid ? null : payload.dueOn ?? null, shiftId: shift?.id ?? null });
+    if (paid && payload.total > 0) await db.demoPayments.put({ id: crypto.randomUUID(), saleId: payload.saleId, amount: payload.total, method: payload.paymentMethod, paidAt: new Date().toISOString(), shiftId: shift?.id ?? null });
   });
 }
 
 export async function demoGetRecentSales(): Promise<SaleRecord[]> {
   const sales = await db.demoSales.orderBy("createdAt").reverse().limit(50).toArray();
-  return sales.map(({ id, total, paymentMethod, createdAt, customerId, customerName, discount }) => ({ id, total, paymentMethod, createdAt, customerId, customerName, discount }));
+  // Everything but the items, which the sales list does not need.
+  return sales.map((sale) => ({ ...sale, items: undefined }));
 }
 
 export async function demoGetSaleDetail(saleId: string): Promise<SaleDetail | null> {
-  return (await db.demoSales.get(saleId)) ?? null;
+  const sale = await db.demoSales.get(saleId);
+  if (!sale) return null;
+  // The phone is looked up now, so the WhatsApp button uses the customer's current number.
+  const customer = sale.customerId ? await db.demoCustomers.get(sale.customerId) : undefined;
+  return { ...sale, customerPhone: customer?.phone ?? null };
 }
 
 export async function demoGetSalesInRange(from: Date, to: Date): Promise<SaleDetail[]> {
@@ -168,6 +208,7 @@ export async function demoCreateProductionBatch(inputs: ProductionInputs, result
     createdAt: new Date().toISOString(),
     requirements: batchRequirements(results),
     plan: { numScents: inputs.numScents, qty30: inputs.qty30, qty10: inputs.qty10 },
+    plannedCosts: { oil: results.oilCostTotal, alcohol: results.alcoholCostTotal, bottle30: results.bottle30CostTotal, bottle10: results.bottle10CostTotal, label: results.labelCostTotal, box: results.boxCostTotal },
   });
 }
 
@@ -207,12 +248,12 @@ export async function demoDeleteExpense(expenseId: string) {
 async function seedMaterials() {
   if ((await db.demoMaterials.count()) > 0) return;
   await db.demoMaterials.bulkPut([
-    { id: "mat-oil-amber", name: "Amber fragrance oil", kind: "oil", unit: "ml", stock: 500, avgCost: 0.09, lowStockAt: 100 },
-    { id: "mat-alcohol", name: "Perfumer's alcohol", kind: "alcohol", unit: "ml", stock: 5000, avgCost: 0.0095, lowStockAt: 1000 },
-    { id: "mat-bottle30", name: "30ml bottle + sprayer", kind: "bottle30", unit: "pcs", stock: 80, avgCost: 0.6, lowStockAt: 20 },
-    { id: "mat-bottle10", name: "10ml sample vial", kind: "bottle10", unit: "pcs", stock: 60, avgCost: 0.25, lowStockAt: 20 },
-    { id: "mat-label", name: "Label set", kind: "label", unit: "pcs", stock: 150, avgCost: 0.1, lowStockAt: 30 },
-    { id: "mat-box", name: "Outer box", kind: "box", unit: "pcs", stock: 70, avgCost: 0.3, lowStockAt: 20 },
+    { id: "mat-oil-amber", name: "Amber fragrance oil", kind: "oil", unit: "ml", stock: 500, avgCost: 1500, lowStockAt: 100 },
+    { id: "mat-alcohol", name: "Perfumer's alcohol", kind: "alcohol", unit: "ml", stock: 5000, avgCost: 150, lowStockAt: 1000 },
+    { id: "mat-bottle30", name: "30ml bottle + sprayer", kind: "bottle30", unit: "pcs", stock: 80, avgCost: 9000, lowStockAt: 20 },
+    { id: "mat-bottle10", name: "10ml sample vial", kind: "bottle10", unit: "pcs", stock: 60, avgCost: 4000, lowStockAt: 20 },
+    { id: "mat-label", name: "Label set", kind: "label", unit: "pcs", stock: 150, avgCost: 1500, lowStockAt: 30 },
+    { id: "mat-box", name: "Outer box", kind: "box", unit: "pcs", stock: 70, avgCost: 5000, lowStockAt: 20 },
   ]);
 }
 
@@ -316,7 +357,9 @@ export async function demoCompleteProductionBatch(batchId: string, consumptions:
     for (const line of receipts) {
       const product = await db.demoProducts.get(line.productId);
       if (!product) throw new Error("A product in this batch no longer exists.");
-      await db.demoProducts.update(product.id, { stock: product.stock + line.quantity });
+      // Same rule as complete_production_batch: average the new unit cost with the stock on hand.
+      const cost = line.unitCost === undefined ? product.cost : roundMoney(blendedCost(product.cost ?? 0, product.stock, line.quantity, line.unitCost));
+      await db.demoProducts.update(product.id, { stock: product.stock + line.quantity, cost });
       await db.demoMovements.put({ id: crypto.randomUUID(), productId: product.id, productName: product.name, quantityDelta: line.quantity, reason: "production_receipt", reference: batch.name, createdAt: new Date().toISOString() });
     }
     await db.demoBatches.update(batchId, { status: "completed" });
@@ -327,18 +370,19 @@ export async function demoCompleteProductionBatch(batchId: string, consumptions:
 
 /** First visit: one member, so the member discount can be tried at the POS straight away. */
 async function seedCustomers() {
-  if ((await db.demoCustomers.count()) === 0) await db.demoCustomers.put({ id: "cust-sari", name: "Sari Wulandari", phone: "0812 0000 0000", notes: "Loves woody scents", discountPct: 10 });
+  if ((await db.demoCustomers.count()) === 0) await db.demoCustomers.put({ id: "cust-sari", name: "Sari Wulandari", phone: "0812 0000 0000", notes: "Loves woody scents", discountPct: 10, points: 0 });
 }
 
 export async function demoGetCustomers(): Promise<Customer[]> {
   await seedCustomers();
   const rows = await db.demoCustomers.toArray();
-  return rows.sort((left, right) => left.name.localeCompare(right.name));
+  // Customers saved before points existed have no balance yet.
+  return rows.map((row) => ({ ...row, points: row.points ?? 0 })).sort((left, right) => left.name.localeCompare(right.name));
 }
 
 export async function demoCreateCustomer(input: CustomerInput): Promise<Customer> {
   await seedCustomers();
-  const customer = { id: crypto.randomUUID(), ...input };
+  const customer = { id: crypto.randomUUID(), ...input, points: 0 };
   await db.demoCustomers.put(customer);
   return customer;
 }
@@ -358,13 +402,36 @@ export async function demoGetCustomerSales(): Promise<CustomerSale[]> {
   return sales.filter((sale) => sale.customerId).map((sale) => ({ customerId: sale.customerId as string, total: sale.total, discount: sale.discount ?? 0, createdAt: sale.createdAt }));
 }
 
+// ---------- Loyalty points ----------
+
+/** Demo mode starts with points switched on: 1 point per Rp 10.000 spent, each point worth Rp 100 (1% back). */
+const DEMO_LOYALTY: LoyaltySettings = { enabled: true, spendPerPoint: 10000, pointValue: 100 };
+
+/** Money is stored in whole rupiah. */
+function roundMoney(value: number) {
+  return Math.round(value);
+}
+
+async function readLoyalty(): Promise<LoyaltySettings> {
+  const row = await db.demoSettings.get("loyalty");
+  return row ? { enabled: row.enabled, spendPerPoint: row.spendPerPoint, pointValue: row.pointValue } : DEMO_LOYALTY;
+}
+
+export async function demoGetLoyaltySettings(): Promise<LoyaltySettings> {
+  return readLoyalty();
+}
+
+export async function demoSaveLoyaltySettings(settings: LoyaltySettings) {
+  await db.demoSettings.put({ id: "loyalty", ...settings });
+}
+
 // ---------- Bundles ----------
 
 /** First visit: a discovery set made of the sample perfumes. */
 async function seedBundles() {
   if ((await db.demoBundles.count()) > 0) return;
   await seedProducts();
-  await db.demoBundles.put({ id: "bundle-discovery", name: "Discovery trio", price: 150, active: true, items: [{ productId: "amber-50", quantity: 1 }, { productId: "cedar-04", quantity: 1 }, { productId: "fig-12", quantity: 1 }] });
+  await db.demoBundles.put({ id: "bundle-discovery", name: "Discovery trio", price: 850000, active: true, items: [{ productId: "amber-50", quantity: 1 }, { productId: "cedar-04", quantity: 1 }, { productId: "fig-12", quantity: 1 }] });
 }
 
 export async function demoGetBundles(): Promise<Bundle[]> {
@@ -394,6 +461,180 @@ export async function demoDeleteBundle(bundleId: string) {
   await db.demoBundles.delete(bundleId);
 }
 
+// ---------- Store settings and vouchers ----------
+
+export async function demoGetStoreSettings(): Promise<StoreSettings> {
+  const row = await db.demoStoreSettings.get("store");
+  // Settings saved before invoices existed have no invoice fields yet.
+  return row ? { taxPct: row.taxPct, roundingStep: row.roundingStep, receiptFooter: row.receiptFooter, invoiceHeader: row.invoiceHeader ?? "", invoiceNotes: row.invoiceNotes ?? "", invoiceDueDays: row.invoiceDueDays ?? DEFAULT_SETTINGS.invoiceDueDays } : DEFAULT_SETTINGS;
+}
+
+export async function demoSaveStoreSettings(settings: StoreSettings) {
+  await db.demoStoreSettings.put({ id: "store", ...settings });
+}
+
+/** First visit: one welcome voucher, so vouchers can be tried at the POS straight away. */
+async function seedVouchers() {
+  if ((await db.demoVouchers.count()) === 0) await db.demoVouchers.put({ id: "voucher-welcome", code: "WELCOME10", name: "New customer 10% off", kind: "percent", value: 10, minOrder: 200000, expiresOn: null, active: true });
+}
+
+export async function demoGetVouchers(): Promise<Voucher[]> {
+  await seedVouchers();
+  const rows = await db.demoVouchers.toArray();
+  return rows.sort((left, right) => left.code.localeCompare(right.code));
+}
+
+async function assertVoucherCodeFree(code: string, exceptId?: string) {
+  const rows = await db.demoVouchers.toArray();
+  if (rows.some((row) => row.id !== exceptId && row.code.toUpperCase() === code.toUpperCase())) throw new Error(`A voucher with code ${code} already exists.`);
+}
+
+export async function demoCreateVoucher(input: VoucherInput) {
+  await seedVouchers();
+  await assertVoucherCodeFree(input.code);
+  await db.demoVouchers.put({ id: crypto.randomUUID(), ...input });
+}
+
+export async function demoUpdateVoucher(voucherId: string, input: VoucherInput) {
+  await assertVoucherCodeFree(input.code, voucherId);
+  const updated = await db.demoVouchers.update(voucherId, input);
+  if (!updated) throw new Error("Voucher not found.");
+}
+
+export async function demoDeleteVoucher(voucherId: string) {
+  await db.demoVouchers.delete(voucherId);
+}
+
+// ---------- Cash shifts ----------
+
+async function findOpenShift() {
+  return (await db.demoShifts.toArray()).find((shift) => shift.closedAt === null);
+}
+
+export async function demoGetOpenShift(): Promise<Shift | null> {
+  return (await findOpenShift()) ?? null;
+}
+
+export async function demoGetShifts(limit: number): Promise<Shift[]> {
+  return db.demoShifts.orderBy("openedAt").reverse().limit(limit).toArray();
+}
+
+export async function demoGetShiftDetail(shiftId: string): Promise<ShiftDetail | null> {
+  const shift = await db.demoShifts.get(shiftId);
+  if (!shift) return null;
+  const [payments, cashMoves, sales] = await Promise.all([
+    db.demoPayments.where("shiftId").equals(shiftId).toArray(),
+    db.demoCashMoves.where("shiftId").equals(shiftId).sortBy("createdAt"),
+    db.demoSales.toArray(),
+  ]);
+  return {
+    shift,
+    payments,
+    cashMoves,
+    sales: sales.filter((sale) => sale.shiftId === shiftId).map((sale) => ({ total: sale.total, discount: sale.discount ?? 0, tax: sale.tax ?? 0, paidAmount: sale.paidAmount ?? sale.total })),
+  };
+}
+
+export async function demoOpenShift(openingCash: number) {
+  await db.transaction("rw", db.demoShifts, async () => {
+    if (await findOpenShift()) throw new Error("A shift is already open.");
+    await db.demoShifts.put({ id: crypto.randomUUID(), openedAt: new Date().toISOString(), openingCash, closedAt: null, countedCash: null, expectedCash: null, note: "" });
+  });
+}
+
+export async function demoAddCashMove(amount: number, reason: string) {
+  await db.transaction("rw", db.demoShifts, db.demoCashMoves, async () => {
+    const shift = await findOpenShift();
+    if (!shift) throw new Error("Open a shift first.");
+    await db.demoCashMoves.put({ id: crypto.randomUUID(), shiftId: shift.id, amount, reason, createdAt: new Date().toISOString() });
+  });
+}
+
+/** Same rule as close_shift in Supabase: expected = opening cash + cash payments + cash moves. */
+export async function demoCloseShift(countedCash: number, note: string) {
+  await db.transaction("rw", db.demoShifts, db.demoCashMoves, db.demoPayments, async () => {
+    const shift = await findOpenShift();
+    if (!shift) throw new Error("No shift is open.");
+    const payments = await db.demoPayments.where("shiftId").equals(shift.id).toArray();
+    const moves = await db.demoCashMoves.where("shiftId").equals(shift.id).toArray();
+    const expectedCash = shift.openingCash + payments.filter((payment) => payment.method === "cash").reduce((sum, payment) => sum + payment.amount, 0) + moves.reduce((sum, move) => sum + move.amount, 0);
+    await db.demoShifts.update(shift.id, { closedAt: new Date().toISOString(), countedCash, expectedCash, note });
+  });
+}
+
+// ---------- Money owed ----------
+
+export async function demoGetReceivables(): Promise<Receivable[]> {
+  const sales = await db.demoSales.orderBy("createdAt").toArray();
+  return sales
+    .filter((sale) => (sale.paidAmount ?? sale.total) < sale.total - 0.5)
+    .map((sale) => ({ saleId: sale.id, createdAt: sale.createdAt, customerId: sale.customerId ?? null, customerName: sale.customerName ?? null, total: sale.total, paid: sale.paidAmount ?? sale.total, dueOn: sale.dueOn ?? null }));
+}
+
+export async function demoGetSalePayments(saleId: string): Promise<SalePayment[]> {
+  const rows = await db.demoPayments.where("saleId").equals(saleId).toArray();
+  return rows.sort((left, right) => left.paidAt.localeCompare(right.paidAt));
+}
+
+/** Same rules as record_sale_payment in Supabase. */
+export async function demoRecordSalePayment(saleId: string, amount: number, method: PaymentMethod) {
+  await db.transaction("rw", db.demoSales, db.demoPayments, db.demoShifts, async () => {
+    const sale = await db.demoSales.get(saleId);
+    if (!sale) throw new Error("Sale not found.");
+    const paid = sale.paidAmount ?? sale.total;
+    const owed = sale.total - paid;
+    if (amount <= 0 || amount > owed + 0.5) throw new Error(`Payment must be between zero and the ${owed} still owed.`);
+    const shift = await findOpenShift();
+    await db.demoPayments.put({ id: crypto.randomUUID(), saleId, amount, method, paidAt: new Date().toISOString(), shiftId: shift?.id ?? null });
+    const nowPaid = paid + amount;
+    await db.demoSales.update(saleId, { paidAmount: nowPaid, dueOn: nowPaid >= sale.total ? null : sale.dueOn ?? null });
+  });
+}
+
+export async function demoGetPayables(includePaid: boolean): Promise<Payable[]> {
+  const rows = await db.demoPayables.orderBy("createdAt").reverse().toArray();
+  return includePaid ? rows : rows.filter((row) => row.paid < row.amount - 0.5);
+}
+
+export async function demoCreatePayable(input: PayableInput) {
+  const supplier = input.supplierId ? await db.demoSuppliers.get(input.supplierId) : undefined;
+  await db.demoPayables.put({ id: crypto.randomUUID(), ...input, supplierName: supplier?.name ?? null, paid: 0, createdAt: new Date().toISOString() });
+}
+
+export async function demoDeletePayable(payableId: string) {
+  await db.transaction("rw", db.demoPayables, db.demoPayablePayments, async () => {
+    await db.demoPayables.delete(payableId);
+    await db.demoPayablePayments.where("payableId").equals(payableId).delete();
+  });
+}
+
+/** Same rules as pay_payable in Supabase. */
+export async function demoPayPayable(payableId: string, amount: number, method: PaymentMethod) {
+  await db.transaction("rw", db.demoPayables, db.demoPayablePayments, async () => {
+    const payable = await db.demoPayables.get(payableId);
+    if (!payable) throw new Error("Bill not found.");
+    const owed = payable.amount - payable.paid;
+    if (amount <= 0 || amount > owed + 0.5) throw new Error(`Payment must be between zero and the ${owed} still owed.`);
+    await db.demoPayablePayments.put({ id: crypto.randomUUID(), payableId, amount, method, paidAt: new Date().toISOString() });
+    await db.demoPayables.update(payableId, { paid: payable.paid + amount });
+  });
+}
+
+// ---------- Owner's capital ----------
+
+export async function demoGetCapitalMoves(): Promise<CapitalMove[]> {
+  const rows = await db.demoCapital.toArray();
+  return rows.sort((left, right) => right.movedOn.localeCompare(left.movedOn) || right.createdAt.localeCompare(left.createdAt));
+}
+
+export async function demoCreateCapitalMove(input: CapitalInput) {
+  await db.demoCapital.put({ id: crypto.randomUUID(), ...input, createdAt: new Date().toISOString() });
+}
+
+export async function demoDeleteCapitalMove(moveId: string) {
+  await db.demoCapital.delete(moveId);
+}
+
 // ---------- Team ----------
 
 export async function demoGetTeamMembers(): Promise<TeamMember[]> {
@@ -409,4 +650,223 @@ export async function demoSetTeamMemberRole(userId: string, role: StoreRole) {
 export async function demoRemoveTeamMember(userId: string) {
   if (userId === DEMO_USER_ID) throw new Error("You cannot remove yourself from the team.");
   await db.demoMembers.delete(userId);
+}
+
+// ---------- Invoices and quotes ----------
+
+/** The next free number for this kind and year, like next_invoice_number in Supabase. */
+function nextDocumentNumber(rows: Invoice[], kind: DocumentKind) {
+  const prefix = `${kind === "quote" ? "QUO" : "INV"}-${localDateKey(new Date()).slice(0, 4)}-`;
+  const last = rows.filter((row) => row.kind === kind && row.number.startsWith(prefix)).reduce((max, row) => Math.max(max, Number(row.number.slice(prefix.length)) || 0), 0);
+  return `${prefix}${String(last + 1).padStart(4, "0")}`;
+}
+
+/** Adds what is paid so far (from the sale) and, for quotes, the invoice made from it. */
+async function viewInvoices(rows: Invoice[]): Promise<InvoiceView[]> {
+  const all = await db.demoInvoices.toArray();
+  const views: InvoiceView[] = [];
+  for (const row of rows) {
+    const sale = row.saleId ? await db.demoSales.get(row.saleId) : undefined;
+    const made = row.kind === "quote" ? all.find((other) => other.sourceQuoteId === row.id) : undefined;
+    views.push({ ...row, paidAmount: sale ? sale.paidAmount ?? sale.total : 0, madeInvoice: made ? { id: made.id, number: made.number } : null });
+  }
+  return views;
+}
+
+export async function demoGetInvoices(): Promise<InvoiceView[]> {
+  return viewInvoices(await db.demoInvoices.orderBy("createdAt").reverse().limit(200).toArray());
+}
+
+export async function demoGetInvoice(invoiceId: string): Promise<InvoiceView | null> {
+  const row = await db.demoInvoices.get(invoiceId);
+  return row ? (await viewInvoices([row]))[0] : null;
+}
+
+/** Same rules as save_invoice in Supabase. */
+export async function demoSaveInvoice(invoiceId: string | null, input: InvoiceInput): Promise<string> {
+  return db.transaction("rw", [db.demoInvoices, db.demoCustomers, db.demoProducts], async () => {
+    const customer = await db.demoCustomers.get(input.customerId);
+    if (!customer) throw new Error("Choose a customer.");
+    const items: InvoiceLine[] = [];
+    for (const line of input.items) {
+      const product = await db.demoProducts.get(line.productId);
+      if (!product) throw new Error("A product on this document no longer exists.");
+      items.push({ productId: product.id, description: product.name, quantity: line.quantity, unitPrice: line.unitPrice });
+    }
+    const fields = { customerId: customer.id, customerName: customer.name, issuedOn: input.issuedOn, dueOn: input.dueOn, discountKind: input.discountKind, discountValue: input.discountValue, notes: input.notes, items };
+
+    if (invoiceId) {
+      const existing = await db.demoInvoices.get(invoiceId);
+      if (!existing) throw new Error("Document not found.");
+      if (existing.kind !== input.kind) throw new Error("Use \"Turn into invoice\" to make an invoice from a quote.");
+      if (existing.saleId || !(existing.status === "draft" || existing.status === "sent")) throw new Error("Only drafts and quotes not yet answered can be changed.");
+      await db.demoInvoices.put({ ...existing, ...fields });
+      return invoiceId;
+    }
+
+    const all = await db.demoInvoices.toArray();
+    if (input.sourceQuoteId) {
+      const quote = all.find((row) => row.id === input.sourceQuoteId);
+      if (input.kind !== "invoice" || !quote || quote.kind !== "quote" || quote.status === "declined") throw new Error("Quote not found, or it was declined.");
+      if (all.some((row) => row.sourceQuoteId === quote.id)) throw new Error("An invoice was already made from this quote.");
+      await db.demoInvoices.put({ ...quote, status: "accepted" });
+    }
+    const id = crypto.randomUUID();
+    await db.demoInvoices.put({ id, kind: input.kind, number: nextDocumentNumber(all, input.kind), status: "draft", ...fields, saleId: null, tax: null, total: null, sourceQuoteId: input.sourceQuoteId ?? null, createdAt: new Date().toISOString() });
+    return id;
+  });
+}
+
+/** Same rules as issue_invoice in Supabase: the invoice is recorded as a "pay later" sale. */
+export async function demoIssueInvoice(invoiceId: string): Promise<string> {
+  // Covers every table demoRecordSale uses, so the sale and the invoice change together.
+  return db.transaction("rw", [db.demoInvoices, db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoVouchers, db.demoShifts, db.demoPayments, db.demoStoreSettings], async () => {
+    const invoice = await db.demoInvoices.get(invoiceId);
+    if (!invoice) throw new Error("Invoice not found.");
+    if (invoice.kind !== "invoice" || invoice.status !== "draft") throw new Error("Only a draft invoice can be issued.");
+    if (!invoice.customerId || !(await db.demoCustomers.get(invoice.customerId))) throw new Error("The customer on this invoice was deleted. Choose a customer and save it first.");
+
+    const wanted = new Map<string, { name: string; quantity: number }>();
+    for (const line of invoice.items) {
+      if (!line.productId) throw new Error("A product on this invoice was deleted. Edit the invoice first.");
+      const entry = wanted.get(line.productId) ?? { name: line.description, quantity: 0 };
+      wanted.set(line.productId, { ...entry, quantity: entry.quantity + line.quantity });
+    }
+    for (const [productId, entry] of wanted) {
+      const product = await db.demoProducts.get(productId);
+      if (!product || product.stock < entry.quantity) throw new Error(`Not enough stock for ${entry.name}.`);
+    }
+
+    const { taxPct } = await demoGetStoreSettings();
+    const { discount, tax, total } = documentTotals({ ...invoice, tax: null, total: null }, taxPct);
+    const saleId = crypto.randomUUID();
+    await demoRecordSale({
+      saleId,
+      total,
+      paymentMethod: "transfer",
+      items: invoice.items.map((line) => ({ productId: line.productId as string, quantity: line.quantity, unitPrice: line.unitPrice })),
+      customerId: invoice.customerId,
+      discount,
+      note: `Invoice ${invoice.number}`,
+      tax,
+      rounding: 0,
+      paid: false,
+      dueOn: invoice.dueOn,
+    });
+    await db.demoInvoices.put({ ...invoice, status: "issued", saleId, tax, total });
+    return saleId;
+  });
+}
+
+export async function demoSetQuoteStatus(invoiceId: string, status: QuoteStatus) {
+  await db.transaction("rw", db.demoInvoices, async () => {
+    const all = await db.demoInvoices.toArray();
+    const quote = all.find((row) => row.id === invoiceId);
+    if (!quote || quote.kind !== "quote") throw new Error("Quote not found.");
+    if (status === "declined" && all.some((row) => row.sourceQuoteId === invoiceId)) throw new Error("An invoice was already made from this quote.");
+    await db.demoInvoices.put({ ...quote, status });
+  });
+}
+
+export async function demoDeleteInvoice(invoiceId: string) {
+  await db.transaction("rw", db.demoInvoices, async () => {
+    const row = await db.demoInvoices.get(invoiceId);
+    if (!row) return;
+    if (row.saleId) throw new Error("An issued invoice is a sale and cannot be deleted.");
+    await db.demoInvoices.delete(invoiceId);
+    // Like "on delete set null": an invoice made from this quote no longer points at it.
+    for (const other of await db.demoInvoices.toArray()) if (other.sourceQuoteId === invoiceId) await db.demoInvoices.put({ ...other, sourceQuoteId: null });
+  });
+}
+
+// ---------- Stock counts ----------
+
+export async function demoGetStockCounts(): Promise<StockCount[]> {
+  return db.demoStockCounts.orderBy("createdAt").reverse().limit(50).toArray();
+}
+
+export async function demoGetStockCount(countId: string): Promise<StockCount | null> {
+  return (await db.demoStockCounts.get(countId)) ?? null;
+}
+
+/** Same as start_stock_count in Supabase: one line per product and/or material, nothing counted yet. */
+export async function demoStartStockCount(name: string, products: boolean, materials: boolean): Promise<string> {
+  if (!products && !materials) throw new Error("Choose products, materials or both.");
+  await seedProducts();
+  await seedMaterials();
+  const lines: StockCountLine[] = [];
+  const blank = { counted: null, systemQty: null, unitCost: null };
+  if (products) for (const product of await db.demoProducts.toArray()) lines.push({ id: crypto.randomUUID(), itemKind: "product", itemId: product.id, itemName: product.name, unit: "pcs", ...blank });
+  if (materials) for (const material of await db.demoMaterials.toArray()) lines.push({ id: crypto.randomUUID(), itemKind: "material", itemId: material.id, itemName: material.name, unit: material.unit, ...blank });
+  const id = crypto.randomUUID();
+  await db.demoStockCounts.put({ id, name: name || `Stock count ${localDateKey(new Date())}`, status: "counting", createdAt: new Date().toISOString(), completedAt: null, lines: sortLines(lines) });
+  return id;
+}
+
+/** Same rules as save_stock_count in Supabase. */
+export async function demoSaveStockCount(countId: string, entries: Array<{ lineId: string; counted: number | null }>) {
+  await db.transaction("rw", db.demoStockCounts, async () => {
+    const count = await db.demoStockCounts.get(countId);
+    if (!count || count.status !== "counting") throw new Error("This stock count is finished or was deleted.");
+    const byLine = new Map(entries.map((entry) => [entry.lineId, entry.counted]));
+    const lines = count.lines.map((line) => {
+      if (!byLine.has(line.id)) return line;
+      const counted = byLine.get(line.id) ?? null;
+      if (counted !== null && (counted < 0 || (line.itemKind === "product" && !Number.isInteger(counted)))) throw new Error(`Counts must be zero or more, and whole numbers for products (${line.itemName}).`);
+      return { ...line, counted };
+    });
+    await db.demoStockCounts.put({ ...count, lines });
+  });
+}
+
+/** Same as complete_stock_count in Supabase: counted items get the counted stock, and each difference is logged. */
+export async function demoCompleteStockCount(countId: string) {
+  await db.transaction("rw", [db.demoStockCounts, db.demoProducts, db.demoMovements, db.demoMaterials, db.demoMaterialMovements, db.demoSuppliers], async () => {
+    const count = await db.demoStockCounts.get(countId);
+    if (!count) throw new Error("Stock count not found.");
+    if (count.status !== "counting") throw new Error("This stock count is already finished.");
+    if (!count.lines.some((line) => line.counted !== null)) throw new Error("Count at least one item first.");
+
+    const lines: StockCountLine[] = [];
+    for (const line of count.lines) {
+      if (line.counted === null || !line.itemId) {
+        lines.push(line);
+        continue;
+      }
+      if (line.itemKind === "product") {
+        const product = await db.demoProducts.get(line.itemId);
+        if (!product) {
+          lines.push(line);
+          continue;
+        }
+        const delta = line.counted - product.stock;
+        if (delta !== 0) {
+          await db.demoProducts.update(product.id, { stock: line.counted });
+          await db.demoMovements.put({ id: crypto.randomUUID(), productId: product.id, productName: product.name, quantityDelta: delta, reason: "stock_take", reference: count.name, createdAt: new Date().toISOString() });
+        }
+        lines.push({ ...line, systemQty: product.stock, unitCost: product.cost ?? 0 });
+      } else {
+        const material = await db.demoMaterials.get(line.itemId);
+        if (!material) {
+          lines.push(line);
+          continue;
+        }
+        const delta = Math.round((line.counted - material.stock) * 1000) / 1000;
+        if (delta !== 0) {
+          await applyMaterialMovement({ materialId: material.id, quantityDelta: delta, reason: "adjustment", reference: count.name });
+          // Exactly the counted amount, whatever rounding the subtraction left.
+          await db.demoMaterials.update(material.id, { stock: line.counted });
+        }
+        lines.push({ ...line, systemQty: material.stock, unitCost: material.avgCost });
+      }
+    }
+    await db.demoStockCounts.put({ ...count, status: "completed", completedAt: new Date().toISOString(), lines });
+  });
+}
+
+/** Throws away a count that is not finished. */
+export async function demoDeleteStockCount(countId: string) {
+  const count = await db.demoStockCounts.get(countId);
+  if (count?.status === "completed") throw new Error("A finished stock count is kept as a record.");
+  await db.demoStockCounts.delete(countId);
 }

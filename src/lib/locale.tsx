@@ -13,7 +13,7 @@ export type Currency = "USD" | "IDR";
 export type Text = { en: string; id: string };
 export const text = (en: string, id: string = en): Text => ({ en, id });
 
-const paymentLabels: Record<string, Text> = { cash: text("Cash", "Tunai"), card: text("Card", "Kartu"), other: text("Other", "Lainnya") };
+const paymentLabels: Record<string, Text> = { cash: text("Cash", "Tunai"), qris: text("QRIS"), transfer: text("Transfer", "Transfer"), card: text("Card", "Kartu"), other: text("Other", "Lainnya") };
 const roleLabels: Record<string, Text> = { owner: text("Owner", "Pemilik"), manager: text("Manager", "Manajer"), staff: text("Staff", "Staf") };
 
 type LocaleContextValue = {
@@ -23,8 +23,11 @@ type LocaleContextValue = {
   rateStatus: "loading" | "live" | "cached";
   setLanguage: (language: Language) => void;
   setCurrency: (currency: Currency) => void;
-  formatMoney: (usdValue: number) => string;
-  convertInput: (value: number) => number;
+  /** Shows a stored amount (rupiah) in the chosen currency. */
+  formatMoney: (idrValue: number) => string;
+  /** A stored amount (rupiah) in the chosen currency, for putting in an input box. */
+  convertInput: (idrValue: number) => number;
+  /** What was typed in the chosen currency, back as rupiah for saving. */
   parseInput: (value: string) => number;
   /** Picks the English or Indonesian version for the current language. */
   t: (en: string, id: string) => string;
@@ -38,6 +41,9 @@ type LocaleContextValue = {
 };
 
 const fallbackRate = 16500;
+
+// Every amount the app stores is in rupiah, the currency Vinoux buys and sells in. US dollars
+// are only a view, converted at today's rate, so a rupiah price never drifts as the rate moves.
 const LocaleContext = createContext<LocaleContextValue | null>(null);
 
 export function LocaleProvider({ children }: { children: ReactNode }) {
@@ -45,7 +51,7 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   // load this browser's saved choices right after mount. Reading localStorage during the
   // first render instead makes React report a hydration mismatch on every page.
   const [language, setLanguage] = useState<Language>("en");
-  const [currency, setCurrency] = useState<Currency>("USD");
+  const [currency, setCurrency] = useState<Currency>("IDR");
   const [rate, setRate] = useState(fallbackRate);
   const [rateStatus, setRateStatus] = useState<LocaleContextValue["rateStatus"]>("loading");
   const [restored, setRestored] = useState(false);
@@ -53,7 +59,7 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const task = window.setTimeout(() => {
       if (window.localStorage.getItem("biznizer-language") === "id") setLanguage("id");
-      if (window.localStorage.getItem("biznizer-currency") === "IDR") setCurrency("IDR");
+      if (window.localStorage.getItem("biznizer-currency") === "USD") setCurrency("USD");
       const savedRate = Number(window.localStorage.getItem("biznizer-usd-idr-rate"));
       if (savedRate > 0) {
         // Keep a live rate if the request below already answered.
@@ -111,15 +117,17 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     rateStatus,
     setLanguage,
     setCurrency,
-    formatMoney: (usdValue) => new Intl.NumberFormat(locale, {
+    formatMoney: (idrValue) => new Intl.NumberFormat(locale, {
       style: "currency",
       currency,
+      // "Rp 249,000" rather than "IDR 249,000" when the language is English.
+      currencyDisplay: "narrowSymbol",
       maximumFractionDigits: currency === "IDR" ? 0 : 2,
-    }).format(currency === "IDR" ? usdValue * rate : usdValue),
-    convertInput: (usdValue) => currency === "IDR" ? usdValue * rate : usdValue,
+    }).format(currency === "IDR" ? idrValue : idrValue / rate),
+    convertInput: (idrValue) => currency === "IDR" ? idrValue : idrValue / rate,
     parseInput: (value) => {
       const parsed = Number(value) || 0;
-      return currency === "IDR" ? parsed / rate : parsed;
+      return currency === "IDR" ? parsed : parsed * rate;
     },
     };
   }, [currency, language, rate, rateStatus]);

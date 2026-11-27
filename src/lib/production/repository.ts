@@ -15,12 +15,14 @@ export type ProductionBatch = {
   requirements?: Partial<Record<MaterialKind, number>>;
   /** Units per scent, used to suggest how many finished bottles to add to stock. */
   plan?: { numScents: number; qty30: number; qty10: number };
+  /** What each kind of material was planned to cost (rupiah). Used when a material is not taken from stock. */
+  plannedCosts?: Partial<Record<MaterialKind, number>>;
 };
 
 /** One material taken out of stock when a batch is finished. */
 export type BatchConsumption = { materialId: string; quantity: number };
 /** Finished units of one product added to stock when a batch is finished. */
-export type BatchReceipt = { productId: string; quantity: number };
+export type BatchReceipt = { productId: string; quantity: number; /** What one finished unit cost to make (rupiah). When given, the product's cost (HPP) is updated. */ unitCost?: number };
 
 type StoredMaterials = { totalOil?: number; totalAlcohol?: number; bottles30Needed?: number; bottles10Needed?: number; labelsNeeded?: number; boxesNeeded?: number };
 
@@ -29,11 +31,18 @@ export function batchRequirements(materials: StoredMaterials): Partial<Record<Ma
   return { oil: materials.totalOil ?? 0, alcohol: materials.totalAlcohol ?? 0, bottle30: materials.bottles30Needed ?? 0, bottle10: materials.bottles10Needed ?? 0, label: materials.labelsNeeded ?? 0, box: materials.boxesNeeded ?? 0 };
 }
 
+type StoredCosts = { oil?: number; alcohol?: number; bottle30?: number; bottle10?: number; labels?: number; boxes?: number };
+
+/** Turns a batch's saved cost breakdown into planned cost per material kind. One-time tools are left out. */
+export function batchPlannedCosts(costs: StoredCosts): Partial<Record<MaterialKind, number>> {
+  return { oil: Number(costs.oil ?? 0), alcohol: Number(costs.alcohol ?? 0), bottle30: Number(costs.bottle30 ?? 0), bottle10: Number(costs.bottle10 ?? 0), label: Number(costs.labels ?? 0), box: Number(costs.boxes ?? 0) };
+}
+
 export async function getProductionBatches(): Promise<ProductionBatch[]> {
   if (isAuthDisabled()) return demoGetProductionBatches();
   const storeId = getStoreId();
   if (!storeId) return [];
-  const { data, error } = await createClient().from("production_batches").select("id, name, status, total_units, total_cost, created_at, materials, inputs").eq("store_id", storeId).order("created_at", { ascending: false }).limit(50);
+  const { data, error } = await createClient().from("production_batches").select("id, name, status, total_units, total_cost, created_at, materials, inputs, costs").eq("store_id", storeId).order("created_at", { ascending: false }).limit(50);
   if (error) throw error;
   return (data ?? []).map((batch) => ({
     id: batch.id,
@@ -43,6 +52,7 @@ export async function getProductionBatches(): Promise<ProductionBatch[]> {
     totalCost: Number(batch.total_cost),
     createdAt: batch.created_at,
     requirements: batchRequirements(batch.materials ?? {}),
+    plannedCosts: batchPlannedCosts(batch.costs ?? {}),
     plan: batch.inputs ? { numScents: Number(batch.inputs.numScents) || 0, qty30: Number(batch.inputs.qty30) || 0, qty10: Number(batch.inputs.qty10) || 0 } : undefined,
   }));
 }
@@ -94,6 +104,7 @@ export async function completeProductionBatch(batchId: string, consumptions: Bat
   const usedMaterials = consumptions.filter((line) => line.materialId && line.quantity > 0);
   const received = receipts.filter((line) => line.productId && line.quantity > 0);
   if (received.some((line) => !Number.isInteger(line.quantity))) throw new Error("Finished units must be whole numbers.");
+  if (received.some((line) => line.unitCost !== undefined && !(line.unitCost >= 0))) throw new Error("A unit cost cannot be negative.");
   if (isAuthDisabled()) return demoCompleteProductionBatch(batchId, usedMaterials, received);
   const storeId = getStoreId();
   if (!storeId) throw new Error("Configure a valid store before completing production.");
@@ -101,7 +112,7 @@ export async function completeProductionBatch(batchId: string, consumptions: Bat
     target_store_id: storeId,
     target_batch_id: batchId,
     target_consumptions: usedMaterials.map((line) => ({ material_id: line.materialId, quantity: line.quantity })),
-    target_receipts: received.map((line) => ({ product_id: line.productId, quantity: line.quantity })),
+    target_receipts: received.map((line) => ({ product_id: line.productId, quantity: line.quantity, ...(line.unitCost === undefined ? {} : { unit_cost: line.unitCost }) })),
   });
   if (error) throw error;
 }

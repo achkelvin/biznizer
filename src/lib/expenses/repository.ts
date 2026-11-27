@@ -23,7 +23,7 @@ export type Expense = {
   id: string;
   category: ExpenseCategory;
   description: string;
-  /** USD, like every other amount in the app. */
+  /** Rupiah, like every other amount in the app. */
   amount: number;
   /** The day the money was spent, YYYY-MM-DD. */
   spentOn: string;

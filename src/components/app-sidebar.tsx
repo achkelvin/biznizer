@@ -39,14 +39,19 @@ const navGroups: NavGroup[] = [
       { href: "/analytics", label: ["Analytics", "Analitik"], icon: <Icon><path d="M4 20V10M10 20V4M16 20v-7M21 20H3" /></Icon> },
       { href: "/reports", label: ["Reports", "Laporan"], roles: MANAGERS, icon: <Icon><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5M10 13h6M10 17h6" /></Icon> },
       { href: "/expenses", label: ["Expenses", "Biaya"], roles: MANAGERS, icon: <Icon><rect height="14" rx="2.5" width="18" x="3" y="6" /><path d="M3 10h18M7 15h4" /></Icon> },
+      { href: "/debts", label: ["Debts", "Utang piutang"], roles: MANAGERS, icon: <Icon><path d="M7 7h11l-3-3M17 17H6l3 3" /></Icon> },
+      { href: "/capital", label: ["Owner's capital", "Modal usaha"], roles: ["owner"], icon: <Icon><path d="M12 3v18M16 7.5c0-1.6-1.8-2.5-4-2.5s-4 .9-4 2.6c0 3.9 8 2 8 5.9 0 1.7-1.8 2.5-4 2.5s-4-.9-4-2.5" /></Icon> },
     ],
   },
   {
     label: ["Sell", "Jual"],
     items: [
       { href: "/pos", label: ["Point of sale", "Kasir"], icon: <Icon><path d="M3 5h2l2.2 10.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2" /><circle cx="9.5" cy="19.5" r="1.2" /><circle cx="17" cy="19.5" r="1.2" /></Icon> },
+      { href: "/shifts", label: ["Shifts", "Shift kasir"], icon: <Icon><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></Icon> },
       { href: "/sales", label: ["Sales", "Penjualan"], icon: <Icon><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" /><path d="M9 8h6M9 12h6" /></Icon> },
+      { href: "/invoices", label: ["Invoices", "Invoice"], roles: MANAGERS, icon: <Icon><rect height="18" rx="2" width="14" x="5" y="3" /><path d="M9 8h6M9 12h6M9 16h3" /></Icon> },
       { href: "/customers", label: ["Customers", "Pelanggan"], roles: MANAGERS, icon: <Icon><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></Icon> },
+      { href: "/vouchers", label: ["Vouchers", "Voucher"], roles: MANAGERS, icon: <Icon><path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4z" /><path d="M10 7v10" strokeDasharray="2 2" /></Icon> },
       { href: "/bundles", label: ["Bundles", "Paket"], roles: MANAGERS, icon: <Icon><rect height="12" rx="2" width="18" x="3" y="9" /><path d="M12 9v12M3 13h18M12 9c-1.5-3-5-4-5-1.5S10 9 12 9c2 0 5-.5 5-1.5S13.5 6 12 9z" /></Icon> },
     ],
   },
@@ -55,6 +60,7 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/catalog", label: ["Catalog", "Katalog"], roles: MANAGERS, icon: <Icon><path d="M20.6 13.4 13.4 20.6a1.4 1.4 0 0 1-2 0L3 12.2V3h9.2l8.4 8.4a1.4 1.4 0 0 1 0 2z" /><circle cx="7.5" cy="7.5" r="1.2" /></Icon> },
       { href: "/inventory", label: ["Inventory", "Stok"], roles: MANAGERS, icon: <Icon><path d="m3 8 9-5 9 5v8l-9 5-9-5z" /><path d="m3 8 9 5 9-5M12 13v8" /></Icon> },
+      { href: "/stock-count", label: ["Stock count", "Stok opname"], roles: MANAGERS, icon: <Icon><rect height="17" rx="2" width="12" x="6" y="4" /><path d="M9.5 4V3h5v1M9 12.5l2 2 4-4.5" /></Icon> },
       { href: "/pricing", label: ["Pricing", "Harga"], roles: MANAGERS, icon: <Icon><rect height="18" rx="2.5" width="14" x="5" y="3" /><path d="M9 7h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01" /></Icon> },
       { href: "/materials", label: ["Materials", "Bahan baku"], roles: MANAGERS, icon: <Icon><path d="M9 3h6M10 3v4.5a5 5 0 1 0 4 0V3" /><path d="M8.5 14h7" /></Icon> },
       { href: "/suppliers", label: ["Suppliers", "Pemasok"], roles: MANAGERS, icon: <Icon><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7" /><circle cx="7" cy="17.5" r="1.6" /><circle cx="17" cy="17.5" r="1.6" /></Icon> },
@@ -64,6 +70,7 @@ const navGroups: NavGroup[] = [
   {
     label: ["Admin", "Admin"],
     items: [
+      { href: "/settings", label: ["Settings", "Pengaturan"], roles: MANAGERS, icon: <Icon><circle cx="12" cy="12" r="3" /><path d="M12 2.5v3M12 18.5v3M4.2 6.2l2.1 2.1M17.7 15.7l2.1 2.1M2.5 12h3M18.5 12h3M4.2 17.8l2.1-2.1M17.7 8.3l2.1-2.1" /></Icon> },
       { href: "/team", label: ["Team", "Tim"], roles: ["owner"], icon: <Icon><circle cx="9" cy="8" r="3.2" /><path d="M3 20a6 6 0 0 1 12 0M16 5.2a3.2 3.2 0 0 1 0 5.6M18 14.500a6 6 0 0 1 3 5.500" /></Icon> },
     ],
   },

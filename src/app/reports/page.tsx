@@ -125,7 +125,7 @@ export default function ReportsPage() {
   }, [batches, range]);
 
   // Money in exports is a plain number in the selected currency, so a spreadsheet can add it up.
-  const money = (usdValue: number) => Number(convertInput(usdValue).toFixed(currency === "IDR" ? 0 : 2));
+  const money = (idrValue: number) => Number(convertInput(idrValue).toFixed(currency === "IDR" ? 0 : 2));
   const fileName = (name: string) => `biznizer-${name}-${range?.from}_to_${range?.to}.csv`;
 
   if (!canView) {
@@ -200,7 +200,7 @@ export default function ReportsPage() {
             >
               {unitsWithoutCost > 0 ? <p className="mb-4 rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-brand-strong">{t(`${unitsWithoutCost} unit(s) were sold with no cost (HPP) recorded, so profit is overstated. Set each product's cost on the Catalog page; later sales will use it.`, `${unitsWithoutCost} unit terjual tanpa HPP, sehingga laba terlihat lebih besar. Isi HPP tiap produk di halaman Katalog; penjualan berikutnya akan memakainya.`)}</p> : null}
               <div className="inset-panel max-w-2xl overflow-hidden text-sm">
-                <div className="flex justify-between px-4 py-3"><span>{t("Revenue", "Pendapatan")}{report.discounts > 0 ? <span className="block text-xs text-muted">{t(`After ${formatMoney(report.discounts)} member discounts`, `Setelah diskon member ${formatMoney(report.discounts)}`)}</span> : null}</span><span className="font-semibold">{formatMoney(pnl.revenue)}</span></div>
+                <div className="flex justify-between px-4 py-3"><span>{t("Revenue", "Pendapatan")}{report.discounts > 0 ? <span className="block text-xs text-muted">{t(`After ${formatMoney(report.discounts)} in discounts and points`, `Setelah diskon dan poin ${formatMoney(report.discounts)}`)}</span> : null}{report.tax > 0 ? <span className="block text-xs text-muted">{t(`Tax collected ${formatMoney(report.tax)} is not counted as revenue`, `Pajak terkumpul ${formatMoney(report.tax)} tidak dihitung sebagai pendapatan`)}</span> : null}</span><span className="font-semibold">{formatMoney(pnl.revenue)}</span></div>
                 <div className="flex justify-between border-t border-ink/10 px-4 py-3 text-muted"><span>− {t("Cost of goods sold (HPP)", "Harga pokok penjualan (HPP)")}</span><span>{formatMoney(pnl.cogs)}</span></div>
                 <div className="flex justify-between border-t border-ink/10 bg-white/50 px-4 py-3 font-semibold"><span>{t("Gross profit", "Laba kotor")} <span className="font-normal text-muted">· {pnl.grossMargin.toFixed(1)}%</span></span><span>{formatMoney(pnl.grossProfit)}</span></div>
                 {pnl.byCategory.length === 0 ? <div className="border-t border-ink/10 px-4 py-3 text-muted">{t("No expenses recorded in this period.", "Tidak ada biaya tercatat pada periode ini.")}</div> : pnl.byCategory.map((line) => (

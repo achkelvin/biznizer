@@ -13,8 +13,10 @@ export type SalesReport = {
   /** Cost of goods sold: units x the product's cost at the time of sale. */
   cogs: number;
   grossProfit: number;
-  /** Member discounts given. Revenue is already after them. */
+  /** Discounts given (member, voucher, points). Revenue is already after them. */
   discounts: number;
+  /** PPN collected. Not part of revenue. */
+  tax: number;
   transactions: number;
   units: number;
   averageTicket: number;
@@ -57,27 +59,31 @@ export function buildSalesReport(sales: SaleDetail[], from: string, to: string):
   let revenue = 0;
   let cogs = 0;
   let discounts = 0;
+  let tax = 0;
   let units = 0;
 
   for (const sale of sales) {
     const saleUnits = sale.items.reduce((sum, item) => sum + item.quantity, 0);
-    revenue += sale.total;
+    // Tax is collected for the tax office, so revenue is what is left after it.
+    const net = sale.total - (sale.tax ?? 0);
+    tax += sale.tax ?? 0;
+    revenue += net;
     discounts += sale.discount ?? 0;
     units += saleUnits;
     // A sale-wide discount is shared across its items, so product revenue adds up to the sale total.
     const itemsTotal = sale.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
-    const paidShare = itemsTotal > 0 ? sale.total / itemsTotal : 1;
+    const paidShare = itemsTotal > 0 ? net / itemsTotal : 1;
 
     const dateKey = localDateKey(sale.createdAt);
     const day = dayRows.get(dateKey) ?? { date: dateKey, transactions: 0, units: 0, revenue: 0 };
     day.transactions += 1;
     day.units += saleUnits;
-    day.revenue += sale.total;
+    day.revenue += net;
     dayRows.set(dateKey, day);
 
     const payment = paymentRows.get(sale.paymentMethod) ?? { method: sale.paymentMethod, transactions: 0, revenue: 0, share: 0 };
     payment.transactions += 1;
-    payment.revenue += sale.total;
+    payment.revenue += net;
     paymentRows.set(sale.paymentMethod, payment);
 
     for (const item of sale.items) {
@@ -99,6 +105,7 @@ export function buildSalesReport(sales: SaleDetail[], from: string, to: string):
     cogs,
     grossProfit: revenue - cogs,
     discounts,
+    tax,
     transactions: sales.length,
     units,
     averageTicket: sales.length > 0 ? revenue / sales.length : 0,

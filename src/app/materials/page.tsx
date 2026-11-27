@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
 import { AppNav } from "@/components/top-nav";
+import { createPayable } from "@/lib/debts/repository";
 import { text, useLocale, type Text } from "@/lib/locale";
 import {
   createMaterial,
@@ -27,7 +28,7 @@ import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
 type Panel = "purchase" | "adjust" | "material";
 
 const rowActionClass = "rounded-lg px-2.5 py-1.5 text-xs font-semibold transition";
-const emptyPurchase = { materialId: "", supplierId: "", quantity: "", totalPaid: "", reference: "" };
+const emptyPurchase = { materialId: "", supplierId: "", quantity: "", totalPaid: "", reference: "", unpaid: false, dueOn: "" };
 const emptyAdjust = { materialId: "", quantityDelta: "", reason: "adjustment" as "adjustment" | "waste", reference: "" };
 const emptyMaterial = { name: "", kind: "oil" as MaterialKind, unit: "ml" as MaterialUnit, avgCost: "", stock: "", lowStockAt: "" };
 
@@ -53,10 +54,10 @@ export default function MaterialsPage() {
 
   const canEdit = role === "owner" || role === "manager";
 
-  // Per-unit costs are small (an ml of alcohol is about a cent), so they get more decimals than prices.
-  const unitMoney = (usdValue: number) => new Intl.NumberFormat(locale, { style: "currency", currency, maximumFractionDigits: currency === "IDR" ? 0 : 4 }).format(currency === "IDR" ? usdValue * rate : usdValue);
+  // Per-unit costs are small (an ml of alcohol is about Rp 150), so they get more decimals than prices.
+  const unitMoney = (idrValue: number) => new Intl.NumberFormat(locale, { style: "currency", currency, maximumFractionDigits: currency === "IDR" ? 2 : 4 }).format(currency === "IDR" ? idrValue : idrValue / rate);
   const quantity = (value: number, unit: MaterialUnit) => `${value.toLocaleString(locale, { maximumFractionDigits: 2 })} ${unit}`;
-  const shownInput = (usdValue: number, digits: number) => String(Number(convertInput(usdValue).toFixed(currency === "IDR" ? 0 : digits)));
+  const shownInput = (idrValue: number, digits: number) => String(Number(convertInput(idrValue).toFixed(currency === "IDR" ? 2 : digits)));
 
   const load = useCallback(async (message?: Text) => {
     try {
@@ -103,7 +104,13 @@ export default function MaterialsPage() {
     const bought = Number(purchase.quantity);
     const unitCost = bought > 0 ? parseInput(purchase.totalPaid) / bought : 0;
     const name = purchaseMaterial?.name ?? "";
-    if (await run(text("Recording purchase...", "Mencatat pembelian..."), text(`Purchase of ${name} recorded`, `Pembelian ${name} tercatat`), () => recordMaterialMovement({ materialId: purchase.materialId, quantityDelta: bought, reason: "purchase", unitCost, supplierId: purchase.supplierId || null, reference: purchase.reference }))) setPurchase(emptyPurchase);
+    const unit = purchaseMaterial?.unit ?? "";
+    const done = purchase.unpaid ? text(`Purchase of ${name} recorded, bill added to Debts`, `Pembelian ${name} tercatat, tagihan masuk Utang piutang`) : text(`Purchase of ${name} recorded`, `Pembelian ${name} tercatat`);
+    if (await run(text("Recording purchase...", "Mencatat pembelian..."), done, async () => {
+      await recordMaterialMovement({ materialId: purchase.materialId, quantityDelta: bought, reason: "purchase", unitCost, supplierId: purchase.supplierId || null, reference: purchase.reference });
+      // Bought on credit: the stock is in, and the bill waits on the Debts page.
+      if (purchase.unpaid) await createPayable({ supplierId: purchase.supplierId || null, description: `${name} ${bought} ${unit}${purchase.reference ? ` · ${purchase.reference}` : ""}`, amount: parseInput(purchase.totalPaid), dueOn: purchase.dueOn || null });
+    })) setPurchase(emptyPurchase);
   }
 
   async function handleAdjust(event: FormEvent<HTMLFormElement>) {
@@ -261,6 +268,11 @@ export default function MaterialsPage() {
                 {t("Invoice / note", "Faktur / catatan")}
                 <input className="input-field" value={purchase.reference} onChange={(event) => setPurchase({ ...purchase, reference: event.target.value })} />
               </label>
+              <label className="flex items-center gap-2 text-sm font-semibold text-ink">
+                <input checked={purchase.unpaid} type="checkbox" onChange={(event) => setPurchase({ ...purchase, unpaid: event.target.checked })} />
+                {t("Not paid yet (add the bill to Debts)", "Belum dibayar (tagihan masuk Utang piutang)")}
+              </label>
+              {purchase.unpaid ? <label className="block text-sm font-semibold text-ink">{t("Due on", "Jatuh tempo")}<input className="input-field" type="date" value={purchase.dueOn} onChange={(event) => setPurchase({ ...purchase, dueOn: event.target.value })} /></label> : null}
               <button className="primary-btn w-full py-4" disabled={isSaving} type="submit">{t("Record purchase", "Catat pembelian")}</button>
             </form>
           ) : null}

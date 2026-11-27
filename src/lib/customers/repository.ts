@@ -1,7 +1,7 @@
 // Customers and their member discount. Visit counts and spend are worked out from sales,
 // so they can never drift from what was actually sold.
 
-import { demoCreateCustomer, demoDeleteCustomer, demoGetCustomers, demoGetCustomerSales, demoUpdateCustomer } from "@/lib/demo/store";
+import { demoCreateCustomer, demoDeleteCustomer, demoGetCustomers, demoGetCustomerSales, demoGetLoyaltySettings, demoSaveLoyaltySettings, demoUpdateCustomer } from "@/lib/demo/store";
 import { getStoreId, isAuthDisabled } from "@/lib/env";
 import { createClient } from "@/lib/supabase/client";
 
@@ -12,16 +12,18 @@ export type Customer = {
   notes: string;
   /** Member discount taken off the whole sale, 0 to 100. 0 means a regular customer. */
   discountPct: number;
+  /** Loyalty points balance. Only sales change it: earned on each sale, spent as a discount. */
+  points: number;
 };
 
-export type CustomerInput = Omit<Customer, "id">;
+export type CustomerInput = Pick<Customer, "name" | "phone" | "notes" | "discountPct">;
 
 export type CustomerStats = { visits: number; spent: number; discounts: number; lastVisit: string | null };
 
 /** The sale fields customer stats need. */
 export type CustomerSale = { customerId: string; total: number; discount: number; createdAt: string };
 
-type CustomerRow = { id: string; name: string; phone: string; notes: string; discount_pct: number | string };
+type CustomerRow = { id: string; name: string; phone: string; notes: string; discount_pct: number | string; points: number | null };
 
 function validate(input: CustomerInput) {
   if (!input.name.trim()) throw new Error("Enter the customer's name.");
@@ -34,9 +36,9 @@ export async function getCustomers(): Promise<Customer[]> {
   if (isAuthDisabled()) return demoGetCustomers();
   const storeId = getStoreId();
   if (!storeId) return [];
-  const { data, error } = await createClient().from("customers").select("id, name, phone, notes, discount_pct").eq("store_id", storeId).order("name");
+  const { data, error } = await createClient().from("customers").select("id, name, phone, notes, discount_pct, points").eq("store_id", storeId).order("name");
   if (error) throw error;
-  return (data as CustomerRow[]).map((row) => ({ id: row.id, name: row.name, phone: row.phone, notes: row.notes, discountPct: Number(row.discount_pct) }));
+  return (data as CustomerRow[]).map((row) => ({ id: row.id, name: row.name, phone: row.phone, notes: row.notes, discountPct: Number(row.discount_pct), points: Number(row.points ?? 0) }));
 }
 
 /** Adds a customer and returns it, so the POS can select a customer it just added. */
@@ -48,7 +50,7 @@ export async function createCustomer(input: CustomerInput): Promise<Customer> {
   const values = clean(input);
   const { data, error } = await createClient().from("customers").insert({ store_id: storeId, name: values.name, phone: values.phone, notes: values.notes, discount_pct: values.discountPct }).select("id").single();
   if (error) throw error;
-  return { id: data.id, ...values };
+  return { id: data.id, ...values, points: 0 };
 }
 
 export async function updateCustomer(customerId: string, input: CustomerInput) {
@@ -98,4 +100,49 @@ export async function getCustomerStats(): Promise<Map<string, CustomerStats>> {
     stats.set(sale.customerId, row);
   }
   return stats;
+}
+
+// ---------- Loyalty points ----------
+
+export type LoyaltySettings = {
+  enabled: boolean;
+  /** Spend (rupiah) that earns one point. */
+  spendPerPoint: number;
+  /** What one point is worth (rupiah) when spent as a discount. */
+  pointValue: number;
+};
+
+/** Used when a store has not set up points yet: switched off, 1 point per Rp 10.000, worth Rp 100. */
+export const DEFAULT_LOYALTY: LoyaltySettings = { enabled: false, spendPerPoint: 10000, pointValue: 100 };
+
+/** Points a customer earns on a sale. The database works this out again when the sale is saved. */
+export function pointsEarned(total: number, settings: LoyaltySettings) {
+  if (!settings.enabled || !(settings.spendPerPoint > 0) || !(total > 0)) return 0;
+  // The small nudge stops 9.9999999 from rounding down to 9 when the spend is an exact multiple.
+  return Math.floor(total / settings.spendPerPoint + 1e-9);
+}
+
+/** The most points that can be spent: limited by the balance and by what is left to pay. */
+export function maxRedeemable(amountLeft: number, balance: number, settings: LoyaltySettings) {
+  if (!settings.enabled || !(settings.pointValue > 0) || !(amountLeft > 0)) return 0;
+  return Math.max(0, Math.min(balance, Math.floor(amountLeft / settings.pointValue + 1e-9)));
+}
+
+export async function getLoyaltySettings(): Promise<LoyaltySettings> {
+  if (isAuthDisabled()) return demoGetLoyaltySettings();
+  const storeId = getStoreId();
+  if (!storeId) return DEFAULT_LOYALTY;
+  const { data, error } = await createClient().from("loyalty_settings").select("enabled, spend_per_point, point_value").eq("store_id", storeId).maybeSingle();
+  if (error) throw error;
+  return data ? { enabled: data.enabled, spendPerPoint: Number(data.spend_per_point), pointValue: Number(data.point_value) } : DEFAULT_LOYALTY;
+}
+
+export async function saveLoyaltySettings(settings: LoyaltySettings) {
+  if (!(settings.spendPerPoint > 0)) throw new Error("Spend per point must be above zero.");
+  if (!(settings.pointValue >= 0)) throw new Error("A point's value cannot be negative.");
+  if (isAuthDisabled()) return demoSaveLoyaltySettings(settings);
+  const storeId = getStoreId();
+  if (!storeId) throw new Error("Configure a valid store before changing loyalty settings.");
+  const { error } = await createClient().from("loyalty_settings").upsert({ store_id: storeId, enabled: settings.enabled, spend_per_point: settings.spendPerPoint, point_value: settings.pointValue, updated_at: new Date().toISOString() });
+  if (error) throw error;
 }

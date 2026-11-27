@@ -1,3 +1,5 @@
+import type { MaterialKind } from "@/lib/materials/repository";
+
 export type ProductionInputs = {
   name: string;
   numScents: number;
@@ -89,4 +91,39 @@ export function calculateProduction(inputs: ProductionInputs): ProductionResults
     grandTotal,
     averageCostPerUnit: totalUnits > 0 ? grandTotal / totalUnits : 0,
   };
+}
+
+export type ReceiptSize = 30 | 10;
+
+/**
+ * Splits a batch's material cost over its finished bottles and returns what one bottle cost to
+ * make, for each receipt row. Liquid (oil and alcohol) is shared by volume, 30ml bottles and
+ * boxes go to 30ml bottles, 10ml vials to 10ml bottles, labels and anything else to every bottle.
+ * If a batch has no bottles of a size, that size's packaging is shared by all bottles.
+ */
+export function unitCostsForReceipts(costs: Partial<Record<MaterialKind, number>>, receipts: Array<{ size: ReceiptSize; quantity: number }>): number[] {
+  const unitsOf = (size?: ReceiptSize) => receipts.reduce((sum, row) => sum + (size === undefined || row.size === size ? row.quantity : 0), 0);
+  const allUnits = unitsOf();
+  if (allUnits <= 0) return receipts.map(() => 0);
+  const cost = (kind: MaterialKind) => costs[kind] ?? 0;
+  const volume = receipts.reduce((sum, row) => sum + row.quantity * row.size, 0);
+  const perMl = (cost("oil") + cost("alcohol")) / volume;
+  const share = (amount: number, size: ReceiptSize) => {
+    const count = unitsOf(size);
+    return { onlySize: count > 0 ? size : undefined, each: amount / (count > 0 ? count : allUnits) };
+  };
+  const large = share(cost("bottle30") + cost("box"), 30);
+  const small = share(cost("bottle10"), 10);
+  const everyBottle = (cost("label") + cost("other")) / allUnits;
+  const applies = (part: { onlySize?: ReceiptSize }, size: ReceiptSize) => part.onlySize === undefined || part.onlySize === size;
+  return receipts.map((row) => row.size * perMl + (applies(large, row.size) ? large.each : 0) + (applies(small, row.size) ? small.each : 0) + everyBottle);
+}
+
+/**
+ * A product's new cost after new units arrive: the weighted average of the stock already on hand
+ * and the new units. A product with no cost yet (or no stock) simply takes the new cost.
+ */
+export function blendedCost(currentCost: number, currentStock: number, received: number, unitCost: number) {
+  if (!(currentCost > 0) || !(currentStock > 0)) return unitCost;
+  return (currentStock * currentCost + received * unitCost) / (currentStock + received);
 }
