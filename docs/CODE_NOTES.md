@@ -143,6 +143,8 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `price-lists/page.tsx` | `/price-lists` | Price lists (for example Reseller): add, rename, delete, and a table of every product with its cost, normal price, price on the list and margin. **Fill in every product** sets them all to the normal price minus a %, rounded to Rp 1.000 |
 | `vouchers/page.tsx` | `/vouchers` | Voucher codes: a % or fixed discount, a minimum order and an optional last day. Add, edit, delete, switch off |
 | `promos/page.tsx` | `/promos` | Managers and owners. Product promos (a % or an amount off one product, between two optional days, switched on or off) and the stamp card settings |
+| `partners/page.tsx` | `/partners` | Managers and owners. Partners (rekanan) who bring sales and earn a commission: sales, money brought in and commission for a period, what is still owed, paying them (a Partner commissions expense) and taking a payment back |
+| `consignment/page.tsx` | `/consignment` | Managers and owners. Goods left with a partner shop to sell (stock out; record what sold as a sale to them, and what came back) and a supplier's goods left with us (stock in; record what sold as a bill to them, and what goes back) |
 | `shifts/page.tsx` | `/shifts` | Open a shift with the cash in the drawer, record cash in or out, close it by counting. Shows a recap (sales, money by payment method, discounts, tax, unpaid) and past shifts with any cash missing or extra |
 | `debts/page.tsx` | `/debts` | Two tabs: customers who still owe for "pay later" sales, and supplier bills not paid yet. Record payments against either, and add supplier bills |
 | `capital/page.tsx` | `/capital` | Owner only: the owner's own money put in or taken out, with the balance |
@@ -225,6 +227,8 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `catalog/demo-products.ts` | `demoProducts` | Four sample perfumes |
 | `sales/repository.ts` | `CartLine`, `cartTotals`, `toSalePayload`, `recordSale` | Cart rows, the subtotal / member discount / total sum, turning a cart into a sale (same product at the same price becomes one item with a quantity), and saving it |
 | `customers/repository.ts` | `getCustomers`, `createCustomer`, `updateCustomer`, `deleteCustomer`, `getCustomerStats`, `getLoyaltySettings`, `saveLoyaltySettings`, `pointsEarned`, `maxRedeemable` | Customers, their own discount, tier and points, and the points rules. Stats come from the sales table, so they never drift |
+| `partners/repository.ts` | `getPartners`, `createPartner`, `updatePartner`, `deletePartner`, `getPartnerSales`, `getPartnerPayouts`, `payPartner`, `undoPartnerPayout`, `commissionFor`, `partnerStats`, `partnerOwed` | Partners, the commission rule (same as `record_sale()`), and what each has earned and been paid |
+| `consignment/repository.ts` | `getConsignments`, `createConsignment`, `sellConsignment`, `recordSupplierSold`, `returnConsignment`, `deleteConsignment`, `consignmentSalePayload`, `lineLeft`, `consignmentTotals`, `lineQuantities` | Consignment both ways. A partner paying for consigned goods is a sale through `recordSale` with `consignmentId` |
 | `promos/repository.ts` | `getPromos`, `createPromo`, `updatePromo`, `deletePromo`, `promoStatus`, `promoPrice`, `bestPromo`, `getStampSettings`, `saveStampSettings`, `stampsEarned`, `fullCards` | Product promos and the stamp card, and the rules for a promo price and the stamps a sale earns |
 | `tiers/repository.ts` | `getTiers`, `createTier`, `updateTier`, `deleteTier`, `tierOf`, `memberDiscountPct`, `customerPriceLevelId`, `tierToReach` | Customer tiers, and the rules for which discount and price list a customer gets and which tier they have spent enough for |
 | `price-lists/repository.ts` | `getPriceLevels`, `createPriceLevel`, `renamePriceLevel`, `deletePriceLevel`, `saveLevelPrices`, `levelPrice` | Price lists and the price of each product on them |
@@ -273,6 +277,7 @@ Migrations are SQL files that run in date order to build the database.
 | `20261127000400_accounting.sql` | Tables `journal_entries`, `journal_lines` (owner only) and function `save_journal_entry()`, which checks that debits equal credits and that every account is in the chart. Payables gain `material_movement_id`, so a bill for an unpaid purchase points at the purchase. `record_material_movement()` now returns the new movement's id |
 | `20261127000500_staff_and_payroll.sql` | Tables `staff` (managers), `staff_pay` (owner only), `attendance` (one row per person per day), `payroll_runs` and `payslips` (owner only). Expenses gain `payment_method`. Functions `save_payroll_run()`, `pay_payroll_run()` (one Salaries expense per payslip) and `undo_payroll_payment()` |
 | `20261127000600_stamps_and_promos.sql` | Tables `product_promos` and `stamp_settings` (members read, managers change). Customers gain `stamps`; sales gain `stamps_earned`, `stamps_redeemed` and `stamp_discount`. `record_sale()` replaced again (version 5) with two more arguments, `target_stamp_cards` and `target_stamp_discount`, both defaulting to 0, so 15-argument calls (such as `issue_invoice`) still work |
+| `20261128000100_consignment_and_partners.sql` | Tables `partners` (members read, managers change), `partner_payouts`, `consignments`, `consignment_lines` and `consignment_moves` (managers read; written only by functions). Sales gain `partner_id`, `partner_commission` and `consignment_id`; payables gain `consignment_id`; expenses gain the `commissions` category. `record_sale()` replaced again (version 6) with `target_partner_id` and `target_consignment_id`, both defaulting to null. New functions `create_consignment()`, `return_consignment()`, `record_consignment_sold()`, `delete_consignment()`, `pay_partner()`, `undo_partner_payout()`. `save_journal_entry()` accepts the new `expense_commissions` account |
 | `20261126000200_materials_and_purchasing.sql` | Tables `suppliers`, `materials`, `material_movements`; `record_material_movement()` (changes stock, updates average cost on purchases) and `complete_production_batch()` (uses materials and adds finished stock in one step) |
 
 **Row level security (RLS)** means the database itself checks who is asking. Even if someone bypassed the app, they could not read another shop's data. It is also why the real database returns nothing unless you are signed in.
@@ -312,6 +317,9 @@ CRUD means Create, Read, Update, Delete: the four things you can do to a record.
 | Payroll run | yes | yes | drafts | drafts (undo the payment first) | `/payroll` |
 | Product promo | yes | yes | everything | yes (past sales keep their price) | `/promos` |
 | Stamp card settings | saved the first time | yes | yes | no (switch it off) | `/promos` |
+| Partner | yes | yes | everything (past sales keep their commission) | only without sales (switch them off instead) | `/partners` |
+| Partner payment | yes | yes | no (undo and pay again) | yes, with its expense | `/partners` |
+| Consignment | yes | yes | sold and returned counts only | only while nothing is sold or given back | `/consignment` |
 
 Some things are left out on purpose:
 
@@ -427,7 +435,7 @@ Both follow Randu's Invoice and Stock Opname screens, shaped for how Vinoux sell
 
 **Stock counts** (`/stock-count`). Starting a count makes a sheet with a line for every active product and/or every material. Type what is on the shelf and **Save counts** as you go; **Same** copies the system number when the shelf matches. Nothing changes until the count is finished, and the differences shown compare with the stock right now. **Finish count** (`complete_stock_count`, one transaction) sets each counted item's stock to the count, logs every difference (products as `stock_take` in `/inventory`, materials as `adjustment`, shown as "Stock take", in `/materials`) and keeps the stock and unit cost of that moment on the sheet, so it reads the same later. Lines left empty are not changed. The value of the differences is worked out at cost (HPP for products, average cost for materials). It is shown on the sheet but not yet put into the profit and loss report.
 
-**Still to do (seen in Randu, not built yet):** several warehouses or branches, an online store, consignment and partner commissions, and assets with depreciation.
+**Still to do (seen in Randu, not built yet):** several warehouses or branches, an online store, and assets with depreciation.
 
 ## 13. Price lists and customer tiers
 
@@ -503,7 +511,27 @@ At the POS (`tillPrice` in `src/app/pos/page.tsx`) a product's price is its pric
 
 **Not covered yet:** promos on a whole category, "buy 2 get 1" offers, happy-hour times within a day, and stamp cards that expire.
 
-## 17. How to do common things
+## 17. Consignment and partners
+
+These follow Randu's consignment report ("titipan ke konsumen & dari supplier") and its partner report ("penjualan dan fee komisi berdasarkan rekanan").
+
+**Consignment out: our goods left with a partner shop** (`/consignment`, "Left with partners"). Choose the customer holding the goods (a shop or reseller, set up on the Customers page), the products, how many and the price they pay for each one that sells. Stock comes off the shelf straight away, so the POS cannot sell what is at the partner's. Later:
+
+- **Record sold** makes a sale to the partner through `record_sale()` with `target_consignment_id`. The sale uses the agreed prices, the store's tax and rounding, and no member discount, points or stamps. It can be paid now or put on the Debts page as pay later. Instead of lowering shelf stock again, `record_sale()` counts the units as sold on the consignment. The receipt, reports and profit treat it like any other sale, at each product's cost (HPP).
+- **Record returned** puts what did not sell back on the shelf.
+- Once everything is sold or back, the consignment is settled.
+
+**Consignment in: a supplier's goods left with us** ("From suppliers"). Choose the supplier, the products and what we pay for each one that sells. Stock goes up, and that price becomes the product's cost (HPP), averaged with any stock already on the shelf, so profit on these sales is right. The POS sells them as usual. **Record sold** asks how many sold (it suggests what is no longer on the shelf) and makes one bill to the supplier on the Debts page. **Give back** takes what did not sell off the shelf.
+
+**In the books.** Consigned goods moving are not booked: ours at a partner's are still our stock, and a supplier's never were. The balance sheet's stock check adds our goods at partners and leaves out suppliers' goods on the shelf. A bill for a supplier's goods that sold goes to stock of perfumes / we owe suppliers, because their sale at the POS already took them off our stock at cost; together that is the cost of goods sold, against what we owe.
+
+**Partners** (`/partners`). A partner earns a commission on each sale they bring: a percentage of what was spent before tax, or a fixed amount per sale (never more than the sale). The cashier picks the partner at the POS, and `record_sale()` stores the commission on the sale (`partner_commission`), so changing the rate later does not change past sales. The page shows each partner's sales, money brought in and commission for a period, and what is still owed overall. **Pay** records a payout and a "Partner commissions" expense (account 6-1250) through `pay_partner()`, never more than is owed. **Undo** takes the payment and its expense back; deleting that expense on the Expenses page does the same. A WhatsApp button sends a partner their statement.
+
+**Commission counts when it is paid.** Profit and the books show commission on the day it is paid out, like other expenses, not on the day of the sale.
+
+**Not covered yet:** adding more goods to an open consignment (record a new one), a partner's own login, commission on invoices, and different rates per product.
+
+## 18. How to do common things
 
 - **Add a page:** create `src/app/<name>/page.tsx`, start it with `<AppNav title="..." />`, then add it to `navGroups` in `src/components/app-sidebar.tsx`. If it should be restricted, also add its path to `roleCanAccess` in `src/lib/supabase/proxy.ts`.
 - **Add a new kind of data:** write a migration for the table, add a repository function in `src/lib`, add the matching function in `src/lib/demo/store.ts` (and a table in `src/lib/offline/database.ts`), then call the repository function from the page.

@@ -9,6 +9,7 @@ import { getCachedCatalog, refreshCatalog } from "@/lib/catalog/repository";
 import type { CatalogProduct } from "@/lib/catalog/types";
 import { createCustomer, DEFAULT_LOYALTY, getCustomers, getLoyaltySettings, maxRedeemable, pointsEarned, type Customer, type LoyaltySettings } from "@/lib/customers/repository";
 import { offlineDatabase } from "@/lib/offline/database";
+import { getPartners, type Partner } from "@/lib/partners/repository";
 import { getPriceLevels, levelPrice, type PriceLevel } from "@/lib/price-lists/repository";
 import { bestPromo, DEFAULT_STAMPS, fullCards, getPromos, getStampSettings, promoPrice, stampsEarned, type ProductPromo, type StampSettings } from "@/lib/promos/repository";
 import { customerPriceLevelId, getTiers, memberDiscountPct, tierOf, type CustomerTier } from "@/lib/tiers/repository";
@@ -49,6 +50,9 @@ export default function PointOfSale() {
   const [stampRules, setStampRules] = useState<StampSettings>(DEFAULT_STAMPS);
   // Whether the cashier is using one of the customer's full stamp cards on this sale.
   const [useCard, setUseCard] = useState(false);
+  // Partners who bring sales and earn a commission. "" means the sale has no partner.
+  const [partners, setPartners] = useState<Partner[]>([]);
+  const [partnerId, setPartnerId] = useState("");
   // The last sale recorded online, so its receipt can be opened, printed or shared.
   const [lastSaleId, setLastSaleId] = useState<string | null>(null);
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
@@ -129,7 +133,7 @@ export default function PointOfSale() {
     };
     // Bundles and customers are extras: if they cannot load (offline), the till still sells products.
     const loadExtras = async () => {
-      const [bundleRows, customerRows, loyaltyRow, settingsRow, voucherRows, shiftRow, heldRows, tierRows, levelRows, promoRows, stampRow] = await Promise.allSettled([getBundles(), getCustomers(), getLoyaltySettings(), getStoreSettings(), getVouchers(), getOpenShift(), offlineDatabase.heldSales.orderBy("createdAt").toArray(), getTiers(), getPriceLevels(), getPromos(), getStampSettings()]);
+      const [bundleRows, customerRows, loyaltyRow, settingsRow, voucherRows, shiftRow, heldRows, tierRows, levelRows, promoRows, stampRow, partnerRows] = await Promise.allSettled([getBundles(), getCustomers(), getLoyaltySettings(), getStoreSettings(), getVouchers(), getOpenShift(), offlineDatabase.heldSales.orderBy("createdAt").toArray(), getTiers(), getPriceLevels(), getPromos(), getStampSettings(), getPartners()]);
       if (bundleRows.status === "fulfilled") setBundles(bundleRows.value.filter((bundle) => bundle.active));
       if (customerRows.status === "fulfilled") setCustomers(customerRows.value);
       if (loyaltyRow.status === "fulfilled") setLoyalty(loyaltyRow.value);
@@ -141,6 +145,7 @@ export default function PointOfSale() {
       if (levelRows.status === "fulfilled") setPriceLevels(levelRows.value);
       if (promoRows.status === "fulfilled") setPromos(promoRows.value);
       if (stampRow.status === "fulfilled") setStampRules(stampRow.value);
+      if (partnerRows.status === "fulfilled") setPartners(partnerRows.value.filter((partner) => partner.active));
     };
 
     updateConnection();
@@ -312,6 +317,7 @@ export default function PointOfSale() {
       note,
       paid: !payLater,
       dueOn: dueOn || null,
+      partnerId: partnerId || null,
     });
     setSaleStatus(isOnline ? text("Recording sale...", "Mencatat penjualan...") : text("Saving sale offline...", "Menyimpan penjualan offline..."));
 
@@ -348,6 +354,7 @@ export default function PointOfSale() {
     setCart([]);
     setCustomerId("");
     setPriceLevelId("");
+    setPartnerId("");
     setPointsInput("");
     setUseCard(false);
     setVoucherInput("");
@@ -361,12 +368,13 @@ export default function PointOfSale() {
   /** Puts the current sale aside (on this device) so the till is free for the next customer. */
   async function holdSale() {
     if (cart.length === 0) return;
-    const sale: HeldSale = { id: crypto.randomUUID(), label: customer?.name ?? t(`Sale ${held.length + 1}`, `Penjualan ${held.length + 1}`), createdAt: new Date().toISOString(), cart, customerId, priceLevelId };
+    const sale: HeldSale = { id: crypto.randomUUID(), label: customer?.name ?? t(`Sale ${held.length + 1}`, `Penjualan ${held.length + 1}`), createdAt: new Date().toISOString(), cart, customerId, priceLevelId, partnerId };
     await offlineDatabase.heldSales.put(sale);
     setHeld((current) => [...current, sale]);
     setCart([]);
     setCustomerId("");
     setPriceLevelId("");
+    setPartnerId("");
     setPointsInput("");
     setUseCard(false);
     setSaleStatus(text(`Sale put aside as ${sale.label}`, `Penjualan disimpan sebagai ${sale.label}`));
@@ -379,6 +387,8 @@ export default function PointOfSale() {
     setCart(sale.cart);
     setCustomerId(sale.customerId);
     setPriceLevelId(sale.priceLevelId ?? "");
+    // A partner switched off since the sale was put aside is left out.
+    setPartnerId(sale.partnerId && partners.some((partner) => partner.id === sale.partnerId) ? sale.partnerId : "");
     setSaleStatus(null);
   }
 
@@ -535,6 +545,15 @@ export default function PointOfSale() {
                 <select className="field min-w-0 flex-1 px-2 py-1.5 text-sm font-normal text-ink outline-none" value={priceLevelId} onChange={(event) => applyPriceLevel(event.target.value)}>
                   <option value="">{t("Normal prices", "Harga normal")}</option>
                   {priceLevels.map((level) => <option key={level.id} value={level.id}>{level.name}</option>)}
+                </select>
+              </label>
+            ) : null}
+            {partners.length > 0 ? (
+              <label className="mt-3 flex items-center gap-2 text-xs font-semibold text-muted">
+                {t("Partner", "Rekanan")}
+                <select className="field min-w-0 flex-1 px-2 py-1.5 text-sm font-normal text-ink outline-none" value={partnerId} onChange={(event) => setPartnerId(event.target.value)}>
+                  <option value="">{t("No partner", "Tanpa rekanan")}</option>
+                  {partners.map((partner) => <option key={partner.id} value={partner.id}>{partner.name}</option>)}
                 </select>
               </label>
             ) : null}

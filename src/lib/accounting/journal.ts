@@ -14,6 +14,9 @@
 //   Production       stock of perfumes / stock of materials, at the materials' cost
 //   Stock change     stock differences / stock (or the other way round for a gain), at cost
 //   Other bill       other supplier bills / we owe suppliers
+//   Consignment      not booked when goods go to a partner or come from a supplier: ours stay our
+//                    stock, theirs never were. A bill for a supplier's goods that sold puts back the
+//                    stock their sale took off: stock of perfumes / we owe suppliers
 //   Bill paid        we owe suppliers / cash or bank
 //   Owner's capital  cash / owner's capital; drawings: owner's drawings / cash
 
@@ -212,6 +215,8 @@ export function buildJournal(sources: AccountingSources): JournalEntry[] {
   const countGroups = new Map<string, { at: string; reference: string; value: number }>();
   for (const movement of sources.inventoryMovements) {
     if (movement.reason === "production_receipt") continue;
+    // Consigned goods moving: ours are still our stock at the partner's, a supplier's are not ours.
+    if (movement.reason.startsWith("consignment_")) continue;
     const value = movement.quantityDelta * (sources.productCosts[movement.productId] ?? 0);
     if (movement.reason === "stock_take") {
       // A stock count changes many products at once: one entry for the whole count.
@@ -242,7 +247,8 @@ export function buildJournal(sources: AccountingSources): JournalEntry[] {
     const from = bill.supplierName ? ` · ${bill.supplierName}` : "";
     push(makeEntry(
       { id: `bill:${bill.id}`, date: localDateKey(bill.createdAt), at: bill.createdAt, source: "bill", description: text(`Supplier bill: ${bill.description}${from}`, `Tagihan pemasok: ${bill.description}${from}`), href: "/debts", manualId: null },
-      [dr("other_purchases", bill.amount), cr("payables", bill.amount)],
+      // A supplier's consigned goods that sold: their sale took them off our stock at cost, the bill puts that back.
+      [dr(bill.consignmentId ? "inventory_goods" : "other_purchases", bill.amount), cr("payables", bill.amount)],
     ));
   }
   for (const payment of sources.payablePayments) {

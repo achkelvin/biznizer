@@ -58,7 +58,7 @@ export async function getAccountingSources(): Promise<AccountingSources> {
     fetchAll<{ id: string; material_id: string; supplier_id: string | null; quantity_delta: number | string; unit_cost: number | string; reason: MovementReason; reference: string | null; created_at: string }>((from, to) => supabase.from("material_movements").select("id, material_id, supplier_id, quantity_delta, unit_cost, reason, reference, created_at").eq("store_id", storeId).order("created_at").range(from, to)),
     getMaterials(),
     getSuppliers(),
-    fetchAll<{ id: string; supplier_id: string | null; description: string; amount: number | string; paid_amount: number | string; due_on: string | null; created_at: string; material_movement_id: string | null }>((from, to) => supabase.from("payables").select("id, supplier_id, description, amount, paid_amount, due_on, created_at, material_movement_id").eq("store_id", storeId).order("created_at").range(from, to)),
+    fetchAll<{ id: string; supplier_id: string | null; description: string; amount: number | string; paid_amount: number | string; due_on: string | null; created_at: string; material_movement_id: string | null; consignment_id: string | null }>((from, to) => supabase.from("payables").select("id, supplier_id, description, amount, paid_amount, due_on, created_at, material_movement_id, consignment_id").eq("store_id", storeId).order("created_at").range(from, to)),
     fetchAll<{ id: string; payable_id: string; amount: number | string; payment_method: PaymentMethod; paid_at: string }>((from, to) => supabase.from("payable_payments").select("id, payable_id, amount, payment_method, paid_at").eq("store_id", storeId).order("paid_at").range(from, to)),
     getCapitalMoves(),
     fetchAll<{ id: string; product_id: string; quantity_delta: number; reason: string; reference: string | null; created_at: string }>((from, to) => supabase.from("inventory_movements").select("id, product_id, quantity_delta, reason, reference, created_at").eq("store_id", storeId).order("created_at").range(from, to)),
@@ -86,7 +86,7 @@ export async function getAccountingSources(): Promise<AccountingSources> {
     reference: row.reference,
     createdAt: row.created_at,
   }));
-  const payables: Payable[] = payableRows.map((row) => ({ id: row.id, supplierId: row.supplier_id, supplierName: row.supplier_id ? supplierNames.get(row.supplier_id) ?? null : null, description: row.description, amount: Number(row.amount), paid: Number(row.paid_amount), dueOn: row.due_on, createdAt: row.created_at, materialMovementId: row.material_movement_id }));
+  const payables: Payable[] = payableRows.map((row) => ({ id: row.id, supplierId: row.supplier_id, supplierName: row.supplier_id ? supplierNames.get(row.supplier_id) ?? null : null, description: row.description, amount: Number(row.amount), paid: Number(row.paid_amount), dueOn: row.due_on, createdAt: row.created_at, materialMovementId: row.material_movement_id, consignmentId: row.consignment_id }));
   const payablePayments: PayablePayment[] = payablePaymentRows.map((row) => ({ id: row.id, payableId: row.payable_id, amount: Number(row.amount), method: row.payment_method, paidAt: row.paid_at }));
   const inventoryMovements: InventoryMovement[] = inventoryRows.map((row) => ({ id: row.id, productId: row.product_id, productName: productNames.get(row.product_id) ?? "Product", quantityDelta: row.quantity_delta, reason: row.reason, reference: row.reference, createdAt: row.created_at }));
   const manualEntries = entryRows.map(fromEntryRow);

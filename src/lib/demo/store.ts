@@ -21,6 +21,8 @@ import { documentTotals, type DocumentKind, type Invoice, type InvoiceInput, typ
 import { sortLines, type StockCount, type StockCountLine } from "@/lib/stock-counts/repository";
 import type { PriceLevel } from "@/lib/price-lists/repository";
 import { DEFAULT_STAMPS, stampsEarned, type ProductPromo, type PromoInput, type StampSettings } from "@/lib/promos/repository";
+import { commissionFor, type Partner, type PartnerInput, type PartnerPayout, type PartnerSale, type PayoutInput } from "@/lib/partners/repository";
+import { lineLeft, type Consignment, type ConsignmentInput, type LineQuantity } from "@/lib/consignment/repository";
 import type { AccountingSources, ManualEntry } from "@/lib/accounting/journal";
 import { DEFAULT_PAY, type Attendance, type AttendanceInput, type Staff, type StaffInput, type StaffPay } from "@/lib/staff/repository";
 import type { PayrollRun, Payslip } from "@/lib/staff/payroll";
@@ -115,15 +117,33 @@ export async function demoDeleteCategory(categoryId: string) {
 // ---------- Sales ----------
 
 export async function demoRecordSale(payload: SalePayload) {
-  await db.transaction("rw", [db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoStampSettings, db.demoVouchers, db.demoShifts, db.demoPayments], async () => {
+  await db.transaction("rw", [db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoStampSettings, db.demoVouchers, db.demoShifts, db.demoPayments, db.demoPartners, db.demoConsignments], async () => {
     if (await db.demoSales.get(payload.saleId)) return; // Already recorded, e.g. a retried sync.
+
+    // Same consignment rules as record_sale in Supabase: the goods are at the partner's, not on the shelf.
+    const consignment = payload.consignmentId ? await db.demoConsignments.get(payload.consignmentId) : undefined;
+    if (payload.consignmentId) {
+      if (!consignment || consignment.direction !== "out") throw new Error("Consignment not found.");
+      if (consignment.closedAt) throw new Error(`Consignment ${consignment.reference} is already settled.`);
+      if ((payload.customerId ?? null) !== consignment.partyId) throw new Error("A consignment sale must be to the customer holding the goods.");
+      if ((payload.pointsRedeemed ?? 0) > 0 || (payload.stampCards ?? 0) > 0) throw new Error("Points and stamp cards cannot be used on a consignment sale.");
+    }
+    const consignedLines = consignment ? consignment.lines.map((line) => ({ ...line })) : [];
+    const consignedMoves: Consignment["moves"] = [];
 
     const items: SaleDetail["items"] = [];
     for (const line of payload.items) {
       const product = await db.demoProducts.get(line.productId);
       if (!product) throw new Error("A product in this sale no longer exists.");
-      if (product.stock < line.quantity) throw new Error(`Not enough stock for ${product.name}.`);
-      await db.demoProducts.update(product.id, { stock: product.stock - line.quantity });
+      if (consignment) {
+        const held = consignedLines.find((row) => row.productId === line.productId);
+        if (!held || lineLeft(held) < line.quantity) throw new Error(`More than the partner still holds of ${product.name}.`);
+        held.sold += line.quantity;
+        consignedMoves.push({ id: crypto.randomUUID(), lineId: held.id, kind: "sold", quantity: line.quantity, saleId: payload.saleId, payableId: null, createdAt: new Date().toISOString() });
+      } else {
+        if (product.stock < line.quantity) throw new Error(`Not enough stock for ${product.name}.`);
+        await db.demoProducts.update(product.id, { stock: product.stock - line.quantity });
+      }
       items.push({ productId: product.id, productName: product.name, quantity: line.quantity, unitPrice: line.unitPrice, unitCost: product.cost ?? 0 });
     }
 
@@ -151,7 +171,8 @@ export async function demoRecordSale(payload: SalePayload) {
     }
     const pointsDiscount = redeemed > 0 ? roundMoney(redeemed * loyalty.pointValue) : 0;
     // Points are earned on what was spent, not on the tax.
-    const earned = customer ? pointsEarned(payload.total - (payload.tax ?? 0), loyalty) : 0;
+    // A shop paying for consigned goods is not a shopper: no points or stamps.
+    const earned = customer && !consignment ? pointsEarned(payload.total - (payload.tax ?? 0), loyalty) : 0;
     if (customer && (redeemed > 0 || earned > 0)) await db.demoCustomers.update(customer.id, { points: balance - redeemed + earned });
 
     // Same stamp card rules as record_sale in Supabase.
@@ -169,14 +190,25 @@ export async function demoRecordSale(payload: SalePayload) {
     } else if (payload.stampDiscount) {
       throw new Error("A stamp card discount needs a stamp card.");
     }
-    const stampsGot = customer ? stampsEarned(payload.items.reduce((sum, line) => sum + line.quantity, 0), payload.total - (payload.tax ?? 0), stampRules) : 0;
+    const stampsGot = customer && !consignment ? stampsEarned(payload.items.reduce((sum, line) => sum + line.quantity, 0), payload.total - (payload.tax ?? 0), stampRules) : 0;
     const stampsUsed = cards * stampRules.stampsNeeded;
     if (customer && (stampsUsed > 0 || stampsGot > 0)) await db.demoCustomers.update(customer.id, { stamps: stampBalance - stampsUsed + stampsGot });
 
+    // Same commission rule as record_sale in Supabase: on what was spent before tax.
+    const partner = payload.partnerId ? await db.demoPartners.get(payload.partnerId) : undefined;
+    if (payload.partnerId && !partner) throw new Error("Partner not found.");
+    if (partner && !partner.active) throw new Error(`Partner ${partner.name} is switched off.`);
+    const partnerCommission = partner ? commissionFor(payload.total - (payload.tax ?? 0), partner) : 0;
+
     await db.demoSales.put({ id: payload.saleId, total: payload.total, paymentMethod: payload.paymentMethod, createdAt: new Date().toISOString(), items, customerId: customer?.id ?? null, customerName: customer?.name ?? null, discount: payload.discount ?? 0, pointsEarned: earned, pointsRedeemed: redeemed, pointsDiscount, stampsEarned: stampsGot, stampsRedeemed: stampsUsed, stampDiscount,
       note: payload.note ?? "", voucherCode: payload.voucherCode ?? null, voucherDiscount: payload.voucherDiscount ?? 0, tax: payload.tax ?? 0, rounding: payload.rounding ?? 0,
-      paidAmount: paid ? payload.total : 0, dueOn: paid ? null : payload.dueOn ?? null, shiftId: shift?.id ?? null });
+      paidAmount: paid ? payload.total : 0, dueOn: paid ? null : payload.dueOn ?? null, shiftId: shift?.id ?? null,
+      partnerId: partner?.id ?? null, partnerName: partner?.name ?? null, partnerCommission, consignmentId: consignment?.id ?? null });
     if (paid && payload.total > 0) await db.demoPayments.put({ id: crypto.randomUUID(), saleId: payload.saleId, amount: payload.total, method: payload.paymentMethod, paidAt: new Date().toISOString(), shiftId: shift?.id ?? null });
+    if (consignment) {
+      const settled = consignedLines.every((line) => lineLeft(line) === 0);
+      await db.demoConsignments.put({ ...consignment, lines: consignedLines, moves: [...consignment.moves, ...consignedMoves], closedAt: settled ? new Date().toISOString() : null });
+    }
   });
 }
 
@@ -264,7 +296,11 @@ export async function demoUpdateExpense(expenseId: string, input: ExpenseInput) 
 }
 
 export async function demoDeleteExpense(expenseId: string) {
-  await db.demoExpenses.delete(expenseId);
+  // A partner payout goes with its expense, as in Supabase.
+  await db.transaction("rw", db.demoExpenses, db.demoPartnerPayouts, async () => {
+    await db.demoExpenses.delete(expenseId);
+    await db.demoPartnerPayouts.filter((row) => row.expenseId === expenseId).delete();
+  });
 }
 
 // ---------- Materials and suppliers ----------
@@ -747,7 +783,7 @@ export async function demoSaveInvoice(invoiceId: string | null, input: InvoiceIn
 /** Same rules as issue_invoice in Supabase: the invoice is recorded as a "pay later" sale. */
 export async function demoIssueInvoice(invoiceId: string): Promise<string> {
   // Covers every table demoRecordSale uses, so the sale and the invoice change together.
-  return db.transaction("rw", [db.demoInvoices, db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoStampSettings, db.demoVouchers, db.demoShifts, db.demoPayments, db.demoStoreSettings], async () => {
+  return db.transaction("rw", [db.demoInvoices, db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoStampSettings, db.demoVouchers, db.demoShifts, db.demoPayments, db.demoPartners, db.demoConsignments, db.demoStoreSettings], async () => {
     const invoice = await db.demoInvoices.get(invoiceId);
     if (!invoice) throw new Error("Invoice not found.");
     if (invoice.kind !== "invoice" || invoice.status !== "draft") throw new Error("Only a draft invoice can be issued.");
@@ -1162,4 +1198,210 @@ export async function demoUpdatePromo(promoId: string, input: PromoInput) {
 
 export async function demoDeletePromo(promoId: string) {
   await db.demoPromos.delete(promoId);
+}
+
+// ---------- Partners and their commission ----------
+
+export async function demoGetPartners(): Promise<Partner[]> {
+  const rows = await db.demoPartners.toArray();
+  return rows.sort((left, right) => left.name.localeCompare(right.name));
+}
+
+export async function demoCreatePartner(input: PartnerInput) {
+  await db.demoPartners.put({ id: crypto.randomUUID(), ...input, createdAt: new Date().toISOString() });
+}
+
+export async function demoUpdatePartner(partnerId: string, input: PartnerInput) {
+  await db.transaction("rw", db.demoPartners, async () => {
+    const partner = await db.demoPartners.get(partnerId);
+    if (!partner) throw new Error("Partner not found.");
+    await db.demoPartners.put({ ...partner, ...input });
+  });
+}
+
+/** As in Supabase, a partner with sales cannot be deleted, only switched off. */
+export async function demoDeletePartner(partnerId: string) {
+  await db.transaction("rw", db.demoPartners, db.demoSales, db.demoPartnerPayouts, async () => {
+    if ((await db.demoSales.filter((sale) => sale.partnerId === partnerId).count()) > 0) throw new Error("This partner has sales, so they cannot be deleted. Switch them off instead.");
+    await db.demoPartners.delete(partnerId);
+    await db.demoPartnerPayouts.where("partnerId").equals(partnerId).delete();
+  });
+}
+
+export async function demoGetPartnerSales(): Promise<PartnerSale[]> {
+  const sales = await db.demoSales.orderBy("createdAt").filter((sale) => Boolean(sale.partnerId)).toArray();
+  return sales.map((sale) => ({ saleId: sale.id, partnerId: sale.partnerId as string, createdAt: sale.createdAt, spent: sale.total - (sale.tax ?? 0), commission: sale.partnerCommission ?? 0 }));
+}
+
+export async function demoGetPartnerPayouts(): Promise<PartnerPayout[]> {
+  const rows = await db.demoPartnerPayouts.toArray();
+  return rows
+    .sort((left, right) => right.paidOn.localeCompare(left.paidOn) || right.createdAt.localeCompare(left.createdAt))
+    .map((row) => ({ id: row.id, partnerId: row.partnerId, amount: row.amount, paidOn: row.paidOn, method: row.method, note: row.note, createdAt: row.createdAt }));
+}
+
+/** Same rules as pay_partner in Supabase: never more than is owed, and a Partner commissions expense for it. */
+export async function demoPayPartner(input: PayoutInput) {
+  await db.transaction("rw", [db.demoPartners, db.demoSales, db.demoPartnerPayouts, db.demoExpenses], async () => {
+    const partner = await db.demoPartners.get(input.partnerId);
+    if (!partner) throw new Error("Partner not found.");
+    const earned = (await db.demoSales.filter((sale) => sale.partnerId === partner.id).toArray()).reduce((sum, sale) => sum + (sale.partnerCommission ?? 0), 0);
+    const paid = (await db.demoPartnerPayouts.where("partnerId").equals(partner.id).toArray()).reduce((sum, row) => sum + row.amount, 0);
+    const owed = earned - paid;
+    if (input.amount <= 0 || input.amount > owed + 0.5) throw new Error(`Payment must be between zero and the ${Math.round(owed)} still owed.`);
+    const now = new Date().toISOString();
+    const paidOn = input.paidOn || localDateKey(new Date());
+    const expenseId = crypto.randomUUID();
+    await db.demoExpenses.put({ id: expenseId, category: "commissions", description: `Commission: ${partner.name}${input.note ? ` · ${input.note}` : ""}`, amount: input.amount, spentOn: paidOn, paymentMethod: input.method, createdAt: now });
+    await db.demoPartnerPayouts.put({ id: crypto.randomUUID(), partnerId: partner.id, amount: input.amount, paidOn, method: input.method, note: input.note, createdAt: now, expenseId });
+  });
+}
+
+export async function demoUndoPartnerPayout(payoutId: string) {
+  await db.transaction("rw", db.demoPartnerPayouts, db.demoExpenses, async () => {
+    const payout = await db.demoPartnerPayouts.get(payoutId);
+    if (!payout) throw new Error("Payment not found.");
+    if (payout.expenseId) await db.demoExpenses.delete(payout.expenseId);
+    await db.demoPartnerPayouts.delete(payoutId);
+  });
+}
+
+// ---------- Consignment ----------
+
+export async function demoGetConsignments(): Promise<Consignment[]> {
+  const [rows, customers, suppliers, products] = await Promise.all([db.demoConsignments.toArray(), db.demoCustomers.toArray(), db.demoSuppliers.toArray(), db.demoProducts.toArray()]);
+  const customerById = new Map(customers.map((customer) => [customer.id, customer]));
+  const supplierById = new Map(suppliers.map((supplier) => [supplier.id, supplier]));
+  const productNames = new Map(products.map((product) => [product.id, product.name]));
+  // Names are looked up now, so a renamed customer or product shows its current name.
+  return rows
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+    .map((row) => {
+      const customer = row.direction === "out" ? customerById.get(row.partyId) : undefined;
+      const supplier = row.direction === "in" ? supplierById.get(row.partyId) : undefined;
+      return { ...row, partyName: customer?.name ?? supplier?.name ?? row.partyName, partyPhone: customer?.phone ?? supplier?.contact ?? row.partyPhone, lines: row.lines.map((line) => ({ ...line, productName: productNames.get(line.productId) ?? line.productName })) };
+    });
+}
+
+/** KON-0001, KON-0002 ..., one more than the highest so far. */
+function nextConsignmentReference(rows: Consignment[]) {
+  const highest = rows.reduce((max, row) => Math.max(max, Number(row.reference.replace(/\D/g, "")) || 0), 0);
+  return `KON-${String(highest + 1).padStart(4, "0")}`;
+}
+
+const allLeftDone = (lines: Consignment["lines"]) => lines.every((line) => lineLeft(line) === 0);
+
+/** Same rules as create_consignment in Supabase. */
+export async function demoCreateConsignment(input: ConsignmentInput): Promise<string> {
+  return db.transaction("rw", [db.demoConsignments, db.demoCustomers, db.demoSuppliers, db.demoProducts, db.demoMovements], async () => {
+    const customer = input.direction === "out" ? await db.demoCustomers.get(input.partyId) : undefined;
+    const supplier = input.direction === "in" ? await db.demoSuppliers.get(input.partyId) : undefined;
+    if (!customer && !supplier) throw new Error(input.direction === "out" ? "Customer not found." : "Supplier not found.");
+    const reference = nextConsignmentReference(await db.demoConsignments.toArray());
+    const now = new Date().toISOString();
+    const lines: Consignment["lines"] = [];
+    for (const line of input.lines) {
+      const product = await db.demoProducts.get(line.productId);
+      if (!product) throw new Error("Product not found.");
+      if (input.direction === "out") {
+        if (product.stock < line.quantity) throw new Error(`Not enough stock of ${product.name}.`);
+        await db.demoProducts.update(product.id, { stock: product.stock - line.quantity });
+      } else {
+        // What we pay the supplier is the cost (HPP) of these, averaged with any stock already on the shelf.
+        const onShelf = Math.max(0, product.stock);
+        const cost = Math.round(((onShelf * (product.cost ?? 0) + line.quantity * line.unitPrice) / (onShelf + line.quantity)) * 100) / 100;
+        await db.demoProducts.update(product.id, { stock: product.stock + line.quantity, cost });
+      }
+      await db.demoMovements.put({ id: crypto.randomUUID(), productId: product.id, productName: product.name, quantityDelta: input.direction === "out" ? -line.quantity : line.quantity, reason: input.direction === "out" ? "consignment_out" : "consignment_in", reference, createdAt: now });
+      lines.push({ id: crypto.randomUUID(), productId: product.id, productName: product.name, unitPrice: line.unitPrice, quantity: line.quantity, sold: 0, returned: 0 });
+    }
+    await db.demoConsignments.put({
+      id: crypto.randomUUID(), direction: input.direction, partyId: input.partyId, partyName: customer?.name ?? supplier?.name ?? "", partyPhone: customer?.phone ?? supplier?.contact ?? "",
+      reference, startedOn: input.startedOn || localDateKey(new Date()), note: input.note, closedAt: null, createdAt: now, lines, moves: [],
+    });
+    return reference;
+  });
+}
+
+/** Checks the quantities against the consignment, as the Supabase functions do. */
+function takeFromLines(consignment: Consignment, rows: LineQuantity[]) {
+  const lines = consignment.lines.map((line) => ({ ...line }));
+  const taken: Array<{ line: Consignment["lines"][number]; quantity: number }> = [];
+  for (const row of rows) {
+    if (row.quantity === 0) continue;
+    if (!Number.isInteger(row.quantity) || row.quantity < 0) throw new Error("A quantity cannot be below zero.");
+    const line = lines.find((candidate) => candidate.id === row.lineId);
+    if (!line) throw new Error("That product is not in this consignment.");
+    if (row.quantity > lineLeft(line)) throw new Error(`Only ${lineLeft(line)} of ${line.productName} are left.`);
+    taken.push({ line, quantity: row.quantity });
+  }
+  return { lines, taken };
+}
+
+/** Same rules as return_consignment in Supabase. */
+export async function demoReturnConsignment(consignmentId: string, rows: LineQuantity[]) {
+  await db.transaction("rw", [db.demoConsignments, db.demoProducts, db.demoMovements], async () => {
+    const consignment = await db.demoConsignments.get(consignmentId);
+    if (!consignment) throw new Error("Consignment not found.");
+    if (consignment.closedAt) throw new Error(`Consignment ${consignment.reference} is already settled.`);
+    const { lines, taken } = takeFromLines(consignment, rows);
+    if (taken.length === 0) throw new Error("Enter how many were given back.");
+    const now = new Date().toISOString();
+    const out = consignment.direction === "out";
+    const moves = [...consignment.moves];
+    for (const { line, quantity } of taken) {
+      const product = await db.demoProducts.get(line.productId);
+      if (!product) throw new Error("Product not found.");
+      if (!out && product.stock < quantity) throw new Error("There is not that much on the shelf to give back.");
+      await db.demoProducts.update(product.id, { stock: product.stock + (out ? quantity : -quantity) });
+      await db.demoMovements.put({ id: crypto.randomUUID(), productId: product.id, productName: product.name, quantityDelta: out ? quantity : -quantity, reason: out ? "consignment_back" : "consignment_return", reference: consignment.reference, createdAt: now });
+      line.returned += quantity;
+      moves.push({ id: crypto.randomUUID(), lineId: line.id, kind: "returned", quantity, saleId: null, payableId: null, createdAt: now });
+    }
+    await db.demoConsignments.put({ ...consignment, lines, moves, closedAt: allLeftDone(lines) ? now : null });
+  });
+}
+
+/** Same rules as record_consignment_sold in Supabase: one bill to the supplier for what sold. */
+export async function demoRecordSupplierSold(consignmentId: string, rows: LineQuantity[], dueOn: string | null) {
+  await db.transaction("rw", [db.demoConsignments, db.demoPayables, db.demoSuppliers], async () => {
+    const consignment = await db.demoConsignments.get(consignmentId);
+    if (!consignment || consignment.direction !== "in") throw new Error("Consignment not found.");
+    if (consignment.closedAt) throw new Error(`Consignment ${consignment.reference} is already settled.`);
+    const { lines, taken } = takeFromLines(consignment, rows);
+    if (taken.length === 0) throw new Error("Enter how many were sold.");
+    const now = new Date().toISOString();
+    const units = taken.reduce((sum, row) => sum + row.quantity, 0);
+    const amount = Math.round(taken.reduce((sum, row) => sum + row.quantity * row.line.unitPrice, 0));
+    const payableId = amount > 0 ? crypto.randomUUID() : null;
+    if (payableId) {
+      const supplier = await db.demoSuppliers.get(consignment.partyId);
+      await db.demoPayables.put({ id: payableId, supplierId: consignment.partyId, supplierName: supplier?.name ?? null, description: `Consignment ${consignment.reference}: ${units} sold`, amount, paid: 0, dueOn: dueOn || null, createdAt: now, materialMovementId: null, consignmentId: consignment.id });
+    }
+    const moves = [...consignment.moves];
+    for (const { line, quantity } of taken) {
+      line.sold += quantity;
+      moves.push({ id: crypto.randomUUID(), lineId: line.id, kind: "sold", quantity, saleId: null, payableId, createdAt: now });
+    }
+    await db.demoConsignments.put({ ...consignment, lines, moves, closedAt: allLeftDone(lines) ? now : null });
+  });
+}
+
+/** Same rules as delete_consignment in Supabase: only while nothing has been sold or given back. */
+export async function demoDeleteConsignment(consignmentId: string) {
+  await db.transaction("rw", [db.demoConsignments, db.demoProducts, db.demoMovements], async () => {
+    const consignment = await db.demoConsignments.get(consignmentId);
+    if (!consignment) throw new Error("Consignment not found.");
+    if (consignment.lines.some((line) => line.sold > 0 || line.returned > 0)) throw new Error(`Something in ${consignment.reference} has been sold or given back, so it can no longer be deleted.`);
+    const out = consignment.direction === "out";
+    const now = new Date().toISOString();
+    for (const line of consignment.lines) {
+      const product = await db.demoProducts.get(line.productId);
+      if (!product) continue;
+      if (!out && product.stock < line.quantity) throw new Error("Some of these goods have been sold already: record them as sold instead.");
+      await db.demoProducts.update(product.id, { stock: product.stock + (out ? line.quantity : -line.quantity) });
+      await db.demoMovements.put({ id: crypto.randomUUID(), productId: product.id, productName: product.name, quantityDelta: out ? line.quantity : -line.quantity, reason: "consignment_cancelled", reference: consignment.reference, createdAt: now });
+    }
+    await db.demoConsignments.delete(consignment.id);
+  });
 }

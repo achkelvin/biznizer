@@ -39,6 +39,10 @@ export type SalePayload = {
   paid?: boolean;
   /** For pay later: when the customer promised to pay, YYYY-MM-DD. */
   dueOn?: string | null;
+  /** The partner who brought the sale and earns a commission on it. */
+  partnerId?: string | null;
+  /** A partner shop paying for goods left with them: that consignment's stock goes down, not the shelf's. */
+  consignmentId?: string | null;
 };
 
 /** One row in the POS cart. Bundle rows share a bundleKey so they are shown and removed together. */
@@ -63,6 +67,8 @@ export type HeldSale = {
   customerId: string;
   /** The price list the cart was priced at. Missing or "" means normal prices. */
   priceLevelId?: string;
+  /** The partner chosen for the sale. Missing or "" means none. */
+  partnerId?: string;
 };
 
 /** Money is stored in whole rupiah. */
@@ -115,6 +121,8 @@ export type SaleOptions = {
   /** False for pay later. Needs a customer. */
   paid?: boolean;
   dueOn?: string | null;
+  partnerId?: string | null;
+  consignmentId?: string | null;
 };
 
 export function toSalePayload(saleId: string, lines: CartLine[], paymentMethod: PaymentMethod, options: SaleOptions = {}): SalePayload {
@@ -157,6 +165,8 @@ export function toSalePayload(saleId: string, lines: CartLine[], paymentMethod: 
     rounding: totals.rounding,
     paid,
     dueOn: paid ? null : options.dueOn || null,
+    partnerId: options.partnerId || null,
+    consignmentId: options.consignmentId || null,
   };
 }
 
@@ -187,6 +197,8 @@ export async function recordSale(payload: SalePayload) {
     target_due_on: payload.dueOn ?? null,
     // Only sent when a card is used, so other sales call record_sale() exactly as before.
     ...(payload.stampCards ? { target_stamp_cards: payload.stampCards, target_stamp_discount: payload.stampDiscount ?? 0 } : {}),
+    ...(payload.partnerId ? { target_partner_id: payload.partnerId } : {}),
+    ...(payload.consignmentId ? { target_consignment_id: payload.consignmentId } : {}),
   });
 
   if (error) throw error;

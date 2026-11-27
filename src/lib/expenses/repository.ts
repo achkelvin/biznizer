@@ -6,7 +6,7 @@ import { getStoreId, isAuthDisabled } from "@/lib/env";
 import type { PaymentMethod } from "@/lib/sales/repository";
 import { createClient } from "@/lib/supabase/client";
 
-export const EXPENSE_CATEGORIES = ["rent", "salaries", "marketing", "utilities", "shipping", "supplies", "other"] as const;
+export const EXPENSE_CATEGORIES = ["rent", "salaries", "marketing", "utilities", "shipping", "supplies", "commissions", "other"] as const;
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
 
 /** On-screen names, shaped like `Text` in src/lib/locale.tsx so `tx()` can show them. */
@@ -17,6 +17,7 @@ export const expenseCategoryLabels: Record<ExpenseCategory, { en: string; id: st
   utilities: { en: "Utilities & internet", id: "Listrik, air & internet" },
   shipping: { en: "Shipping", id: "Ongkos kirim" },
   supplies: { en: "Office & tools", id: "Perlengkapan & alat" },
+  commissions: { en: "Partner commissions", id: "Komisi rekanan" },
   other: { en: "Other", id: "Lainnya" },
 };
 

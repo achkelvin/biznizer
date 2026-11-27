@@ -8,6 +8,7 @@ import { accountByKey, ACCOUNTS, type AccountKey } from "@/lib/accounting/accoun
 import { balanceSheet, balancesAt, buildJournal, cashFlow, entriesBetween, ledger, profitAndLoss, stockCheck, trialBalance, type AccountingSources, type CashFlowRow, type StatementRow } from "@/lib/accounting/journal";
 import { getAccountingSources, saveJournalEntry } from "@/lib/accounting/repository";
 import { refreshCatalog } from "@/lib/catalog/repository";
+import { getConsignments, lineLeft } from "@/lib/consignment/repository";
 import { text, useLocale, type Text } from "@/lib/locale";
 import { getMaterials } from "@/lib/materials/repository";
 import { downloadCsv } from "@/lib/reports/csv";
@@ -77,12 +78,15 @@ export default function AccountingPage() {
 
   const load = useCallback(async (message?: Text) => {
     try {
-      const [currentRole, data, catalog, materials] = await Promise.all([getCurrentUserRole(), getAccountingSources(), refreshCatalog(), getMaterials()]);
+      const [currentRole, data, catalog, materials, consignments] = await Promise.all([getCurrentUserRole(), getAccountingSources(), refreshCatalog(), getMaterials(), getConsignments()]);
       setRole(currentRole);
       setSources(data);
-      // Stock on hand at today's cost, to check the stock accounts against.
+      // Stock on hand at today's cost, to check the stock accounts against. Our goods left with
+      // partners are still our stock; a supplier's consigned goods on the shelf are not.
+      const costOf = new Map(catalog.map((product) => [product.id, product.cost ?? 0]));
+      const consigned = consignments.reduce((sum, consignment) => sum + consignment.lines.reduce((lineSum, line) => lineSum + (consignment.direction === "out" ? 1 : -1) * lineLeft(line) * (costOf.get(line.productId) ?? 0), 0), 0);
       setOnHand({
-        goods: catalog.reduce((sum, product) => sum + Math.max(0, product.stock) * (product.cost ?? 0), 0),
+        goods: catalog.reduce((sum, product) => sum + Math.max(0, product.stock) * (product.cost ?? 0), 0) + consigned,
         materials: materials.reduce((sum, material) => sum + Math.max(0, material.stock) * material.avgCost, 0),
       });
       const now = localDateKey(new Date());

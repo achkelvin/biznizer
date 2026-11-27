@@ -36,6 +36,12 @@ export type SaleRecord = {
   /** For pay later: when the customer promised to pay, YYYY-MM-DD. */
   dueOn?: string | null;
   shiftId?: string | null;
+  /** The partner who brought the sale, and the commission they earned on it. */
+  partnerId?: string | null;
+  partnerName?: string | null;
+  partnerCommission?: number;
+  /** Set when a partner shop paid for consigned goods: that consignment. */
+  consignmentId?: string | null;
 };
 
 export type SaleDetail = SaleRecord & {
@@ -70,6 +76,9 @@ type SaleRow = {
   paid_amount?: number | string | null;
   due_on?: string | null;
   shift_id?: string | null;
+  partner_id?: string | null;
+  partner_commission?: number | string | null;
+  consignment_id?: string | null;
 };
 
 export async function getRecentSales(): Promise<SaleRecord[]> {
@@ -106,7 +115,7 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
   const supabase = createClient();
   const { data: sale, error: saleError } = await supabase
     .from("sales")
-    .select("id, total, payment_method, created_at, customer_id, discount, points_earned, points_redeemed, points_discount, stamps_earned, stamps_redeemed, stamp_discount, note, voucher_code, voucher_discount, tax, rounding, paid_amount, due_on, shift_id")
+    .select("id, total, payment_method, created_at, customer_id, discount, points_earned, points_redeemed, points_discount, stamps_earned, stamps_redeemed, stamp_discount, note, voucher_code, voucher_discount, tax, rounding, paid_amount, due_on, shift_id, partner_id, partner_commission, consignment_id")
     .eq("store_id", storeId)
     .eq("id", saleId)
     .maybeSingle();
@@ -131,6 +140,7 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
   const productNames = new Map((products ?? []).map((product) => [product.id, product.name]));
   const typedSale = sale as SaleRow;
   const { data: customerRow } = typedSale.customer_id ? await supabase.from("customers").select("name, phone").eq("id", typedSale.customer_id).maybeSingle() : { data: null };
+  const { data: partnerRow } = typedSale.partner_id ? await supabase.from("partners").select("name").eq("id", typedSale.partner_id).maybeSingle() : { data: null };
 
   return {
     id: typedSale.id,
@@ -155,6 +165,10 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
     paidAmount: Number(typedSale.paid_amount ?? typedSale.total),
     dueOn: typedSale.due_on ?? null,
     shiftId: typedSale.shift_id ?? null,
+    partnerId: typedSale.partner_id ?? null,
+    partnerName: partnerRow?.name ?? null,
+    partnerCommission: Number(typedSale.partner_commission ?? 0),
+    consignmentId: typedSale.consignment_id ?? null,
     items: (itemRows ?? []).map((item) => ({
       productId: item.product_id,
       productName: productNames.get(item.product_id) ?? "Deleted product",

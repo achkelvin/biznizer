@@ -18,6 +18,8 @@ import type { ManualEntry } from "@/lib/accounting/journal";
 import type { Attendance, Staff } from "@/lib/staff/repository";
 import type { PayrollRun } from "@/lib/staff/payroll";
 import type { ProductPromo, StampSettings } from "@/lib/promos/repository";
+import type { Partner, PartnerPayout } from "@/lib/partners/repository";
+import type { Consignment } from "@/lib/consignment/repository";
 import type { ProductionBatch } from "@/lib/production/repository";
 import type { SaleDetail } from "@/lib/sales/history";
 import type { HeldSale, SalePayload } from "@/lib/sales/repository";
@@ -68,6 +70,10 @@ export class BiznizerDatabase extends Dexie {
   demoPayrollRuns!: EntityTable<PayrollRun, "id">;
   demoPromos!: EntityTable<ProductPromo, "id">;
   demoStampSettings!: EntityTable<StampSettings & { id: string }, "id">;
+  demoPartners!: EntityTable<Partner, "id">;
+  // The expense a payout made, so deleting that expense takes the payout back too.
+  demoPartnerPayouts!: EntityTable<PartnerPayout & { expenseId: string | null }, "id">;
+  demoConsignments!: EntityTable<Consignment, "id">;
   // Sales put aside at the POS. Kept on this device in both modes.
   heldSales!: EntityTable<HeldSale, "id">;
 
@@ -154,6 +160,12 @@ export class BiznizerDatabase extends Dexie {
     this.version(16).stores({
       demoPromos: "id, productId",
       demoStampSettings: "id",
+    });
+    this.version(17).stores({
+      demoPartners: "id, name",
+      demoPartnerPayouts: "id, partnerId",
+      // Each consignment keeps its lines and moves inside it.
+      demoConsignments: "id, createdAt",
     });
   }
 }

@@ -37,6 +37,8 @@ export type Payable = {
   createdAt: string;
   /** Set when the bill is for a material purchase marked "not paid yet": that purchase. */
   materialMovementId?: string | null;
+  /** Set when the bill is for a supplier's consigned goods that sold: that consignment. */
+  consignmentId?: string | null;
 };
 
 export type PayablePayment = { id: string; payableId: string; amount: number; method: PaymentMethod; paidAt: string };

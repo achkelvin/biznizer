@@ -139,6 +139,7 @@ export default function SaleDetailPage({ params }: { params: Promise<{ saleId: s
           <div className="flex justify-between border-t border-ink/10 pt-5 text-xl font-semibold"><span>Total</span><span>{formatMoney(sale.total)}</span></div>
           {sale.pointsEarned || sale.stampsEarned ? <p className="mt-3 text-right text-sm text-muted">{[sale.pointsEarned ? t(`Earned ${sale.pointsEarned} ${sale.pointsEarned === 1 ? "point" : "points"}`, `Dapat ${sale.pointsEarned} poin`) : null, sale.stampsEarned ? t(`${sale.stampsEarned} ${sale.stampsEarned === 1 ? "stamp" : "stamps"}`, `${sale.stampsEarned} stempel`) : null].filter(Boolean).join(" · ")}</p> : null}
           {sale.note ? <p className="mt-4 border-t border-ink/10 pt-4 text-sm text-muted">{t("Note", "Catatan")}: {sale.note}</p> : null}
+          {sale.partnerName ? <p className={`${sale.note ? "mt-1" : "mt-4 border-t border-ink/10 pt-4"} text-sm text-muted`}>{t("Partner", "Rekanan")}: {sale.partnerName}</p> : null}
 
           {payments.length > 0 || owed > 0 ? (
             <div className="mt-5 border-t border-ink/10 pt-4 text-sm">

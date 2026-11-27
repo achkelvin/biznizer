@@ -16,7 +16,7 @@ export const ACCOUNT_KEYS = [
   "capital", "drawings", "opening_balances", "retained_earnings",
   "sales", "sales_discounts", "rounding", "other_income",
   "cogs", "stock_differences", "other_purchases",
-  "expense_rent", "expense_salaries", "expense_marketing", "expense_utilities", "expense_shipping", "expense_supplies",
+  "expense_rent", "expense_salaries", "expense_marketing", "expense_utilities", "expense_shipping", "expense_supplies", "expense_commissions",
   "bank_fees", "depreciation", "tax_expense", "expense_other",
 ] as const;
 
@@ -51,6 +51,7 @@ export const ACCOUNTS: Account[] = [
   { key: "expense_rent", code: "6-1000", name: text("Rent", "Sewa"), type: "expense" },
   { key: "expense_salaries", code: "6-1100", name: text("Salaries", "Gaji"), type: "expense" },
   { key: "expense_marketing", code: "6-1200", name: text("Marketing", "Pemasaran"), type: "expense" },
+  { key: "expense_commissions", code: "6-1250", name: text("Partner commissions", "Komisi rekanan"), type: "expense" },
   { key: "expense_utilities", code: "6-1300", name: text("Utilities", "Listrik, air, internet"), type: "expense" },
   { key: "expense_shipping", code: "6-1400", name: text("Shipping", "Ongkos kirim"), type: "expense" },
   { key: "expense_supplies", code: "6-1500", name: text("Supplies", "Perlengkapan"), type: "expense" },
@@ -76,6 +77,7 @@ export const expenseAccount: Record<ExpenseCategory, AccountKey> = {
   utilities: "expense_utilities",
   shipping: "expense_shipping",
   supplies: "expense_supplies",
+  commissions: "expense_commissions",
   other: "expense_other",
 };
 

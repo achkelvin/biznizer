@@ -19,6 +19,15 @@ const reasonLabels: Record<string, Text> = {
   stock_take: text("Stock take", "Stok opname"),
 };
 
+// Stock changes made by the Consignment page. Shown in the history, not offered in the form.
+const consignmentReasonLabels: Record<string, Text> = {
+  consignment_out: text("Left with a partner (consignment)", "Dititipkan ke mitra (konsinyasi)"),
+  consignment_back: text("Back from a partner (consignment)", "Kembali dari mitra (konsinyasi)"),
+  consignment_in: text("From a supplier (consignment)", "Titipan pemasok (konsinyasi)"),
+  consignment_return: text("Given back to the supplier (consignment)", "Dikembalikan ke pemasok (konsinyasi)"),
+  consignment_cancelled: text("Consignment deleted", "Konsinyasi dihapus"),
+};
+
 export default function InventoryPage() {
   const { formatDate, t, tx } = useLocale();
   const [role, setRole] = useState<StoreRole | null>(null);
@@ -118,7 +127,7 @@ export default function InventoryPage() {
                   <div className="flex items-center justify-between gap-4 border-b border-ink/10 pb-3 last:border-0" key={movement.id}>
                     <div>
                       <p className="font-semibold text-ink">{movement.productName}</p>
-                      <p className="text-xs text-muted">{reasonLabels[movement.reason] ? tx(reasonLabels[movement.reason]) : movement.reason}{movement.reference ? ` · ${movement.reference}` : ""}</p>
+                      <p className="text-xs text-muted">{reasonLabels[movement.reason] ?? consignmentReasonLabels[movement.reason] ? tx(reasonLabels[movement.reason] ?? consignmentReasonLabels[movement.reason]) : movement.reason}{movement.reference ? ` · ${movement.reference}` : ""}</p>
                     </div>
                     <div className="text-right">
                       <p className={`font-semibold ${movement.quantityDelta > 0 ? "text-success" : "text-brand-strong"}`}>
