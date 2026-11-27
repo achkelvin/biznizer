@@ -54,6 +54,7 @@ const navGroups: NavGroup[] = [
       { href: "/customers", label: ["Customers", "Pelanggan"], roles: MANAGERS, icon: <Icon><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></Icon> },
       { href: "/tiers", label: ["Customer tiers", "Tier pelanggan"], roles: MANAGERS, icon: <Icon><path d="M12 3 4 7l8 4 8-4z" /><path d="m4 12 8 4 8-4M4 17l8 4 8-4" /></Icon> },
       { href: "/vouchers", label: ["Vouchers", "Voucher"], roles: MANAGERS, icon: <Icon><path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4z" /><path d="M10 7v10" strokeDasharray="2 2" /></Icon> },
+      { href: "/promos", label: ["Promos & stamps", "Promo & stempel"], roles: MANAGERS, icon: <Icon><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" /><circle cx="7.5" cy="7.5" r="1.5" /></Icon> },
       { href: "/bundles", label: ["Bundles", "Paket"], roles: MANAGERS, icon: <Icon><rect height="12" rx="2" width="18" x="3" y="9" /><path d="M12 9v12M3 13h18M12 9c-1.5-3-5-4-5-1.5S10 9 12 9c2 0 5-.5 5-1.5S13.5 6 12 9z" /></Icon> },
     ],
   },

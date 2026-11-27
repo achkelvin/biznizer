@@ -20,6 +20,7 @@ import type { InventoryMovement } from "@/lib/inventory/repository";
 import { documentTotals, type DocumentKind, type Invoice, type InvoiceInput, type InvoiceLine, type InvoiceView, type QuoteStatus } from "@/lib/invoices/repository";
 import { sortLines, type StockCount, type StockCountLine } from "@/lib/stock-counts/repository";
 import type { PriceLevel } from "@/lib/price-lists/repository";
+import { DEFAULT_STAMPS, stampsEarned, type ProductPromo, type PromoInput, type StampSettings } from "@/lib/promos/repository";
 import type { AccountingSources, ManualEntry } from "@/lib/accounting/journal";
 import { DEFAULT_PAY, type Attendance, type AttendanceInput, type Staff, type StaffInput, type StaffPay } from "@/lib/staff/repository";
 import type { PayrollRun, Payslip } from "@/lib/staff/payroll";
@@ -114,7 +115,7 @@ export async function demoDeleteCategory(categoryId: string) {
 // ---------- Sales ----------
 
 export async function demoRecordSale(payload: SalePayload) {
-  await db.transaction("rw", [db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoVouchers, db.demoShifts, db.demoPayments], async () => {
+  await db.transaction("rw", [db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoStampSettings, db.demoVouchers, db.demoShifts, db.demoPayments], async () => {
     if (await db.demoSales.get(payload.saleId)) return; // Already recorded, e.g. a retried sync.
 
     const items: SaleDetail["items"] = [];
@@ -153,7 +154,26 @@ export async function demoRecordSale(payload: SalePayload) {
     const earned = customer ? pointsEarned(payload.total - (payload.tax ?? 0), loyalty) : 0;
     if (customer && (redeemed > 0 || earned > 0)) await db.demoCustomers.update(customer.id, { points: balance - redeemed + earned });
 
-    await db.demoSales.put({ id: payload.saleId, total: payload.total, paymentMethod: payload.paymentMethod, createdAt: new Date().toISOString(), items, customerId: customer?.id ?? null, customerName: customer?.name ?? null, discount: payload.discount ?? 0, pointsEarned: earned, pointsRedeemed: redeemed, pointsDiscount,
+    // Same stamp card rules as record_sale in Supabase.
+    const stampRules = await readStamps();
+    const cards = payload.stampCards ?? 0;
+    const stampBalance = customer?.stamps ?? 0;
+    const stampDiscount = cards > 0 ? roundMoney(payload.stampDiscount ?? 0) : 0;
+    if (cards < 0) throw new Error("Stamp cards used cannot be negative.");
+    if (cards > 0) {
+      if (!customer) throw new Error("Stamp cards can only be used by a customer.");
+      if (!stampRules.enabled) throw new Error("Stamp cards are switched off.");
+      if (stampBalance < cards * stampRules.stampsNeeded) throw new Error(`${customer.name} only has ${stampBalance} stamps.`);
+      if (stampDiscount < 0 || stampDiscount > cards * stampRules.reward) throw new Error("The stamp card discount is more than the card is worth.");
+      if (pointsDiscount + (payload.voucherDiscount ?? 0) + stampDiscount > (payload.discount ?? 0) + 0.5) throw new Error("The discount does not cover the stamp card.");
+    } else if (payload.stampDiscount) {
+      throw new Error("A stamp card discount needs a stamp card.");
+    }
+    const stampsGot = customer ? stampsEarned(payload.items.reduce((sum, line) => sum + line.quantity, 0), payload.total - (payload.tax ?? 0), stampRules) : 0;
+    const stampsUsed = cards * stampRules.stampsNeeded;
+    if (customer && (stampsUsed > 0 || stampsGot > 0)) await db.demoCustomers.update(customer.id, { stamps: stampBalance - stampsUsed + stampsGot });
+
+    await db.demoSales.put({ id: payload.saleId, total: payload.total, paymentMethod: payload.paymentMethod, createdAt: new Date().toISOString(), items, customerId: customer?.id ?? null, customerName: customer?.name ?? null, discount: payload.discount ?? 0, pointsEarned: earned, pointsRedeemed: redeemed, pointsDiscount, stampsEarned: stampsGot, stampsRedeemed: stampsUsed, stampDiscount,
       note: payload.note ?? "", voucherCode: payload.voucherCode ?? null, voucherDiscount: payload.voucherDiscount ?? 0, tax: payload.tax ?? 0, rounding: payload.rounding ?? 0,
       paidAmount: paid ? payload.total : 0, dueOn: paid ? null : payload.dueOn ?? null, shiftId: shift?.id ?? null });
     if (paid && payload.total > 0) await db.demoPayments.put({ id: crypto.randomUUID(), saleId: payload.saleId, amount: payload.total, method: payload.paymentMethod, paidAt: new Date().toISOString(), shiftId: shift?.id ?? null });
@@ -377,19 +397,19 @@ export async function demoCompleteProductionBatch(batchId: string, consumptions:
 
 /** First visit: one member, so the member discount can be tried at the POS straight away. */
 async function seedCustomers() {
-  if ((await db.demoCustomers.count()) === 0) await db.demoCustomers.put({ id: "cust-sari", name: "Sari Wulandari", phone: "0812 0000 0000", notes: "Loves woody scents", discountPct: 10, points: 0, tierId: null });
+  if ((await db.demoCustomers.count()) === 0) await db.demoCustomers.put({ id: "cust-sari", name: "Sari Wulandari", phone: "0812 0000 0000", notes: "Loves woody scents", discountPct: 10, points: 0, tierId: null, stamps: 0 });
 }
 
 export async function demoGetCustomers(): Promise<Customer[]> {
   await seedCustomers();
   const rows = await db.demoCustomers.toArray();
-  // Customers saved before points or tiers existed have no balance or tier yet.
-  return rows.map((row) => ({ ...row, points: row.points ?? 0, tierId: row.tierId ?? null })).sort((left, right) => left.name.localeCompare(right.name));
+  // Customers saved before points, tiers or stamps existed have no balance or tier yet.
+  return rows.map((row) => ({ ...row, points: row.points ?? 0, tierId: row.tierId ?? null, stamps: row.stamps ?? 0 })).sort((left, right) => left.name.localeCompare(right.name));
 }
 
 export async function demoCreateCustomer(input: CustomerInput): Promise<Customer> {
   await seedCustomers();
-  const customer = { id: crypto.randomUUID(), ...input, tierId: input.tierId ?? null, points: 0 };
+  const customer = { id: crypto.randomUUID(), ...input, tierId: input.tierId ?? null, points: 0, stamps: 0 };
   await db.demoCustomers.put(customer);
   return customer;
 }
@@ -727,7 +747,7 @@ export async function demoSaveInvoice(invoiceId: string | null, input: InvoiceIn
 /** Same rules as issue_invoice in Supabase: the invoice is recorded as a "pay later" sale. */
 export async function demoIssueInvoice(invoiceId: string): Promise<string> {
   // Covers every table demoRecordSale uses, so the sale and the invoice change together.
-  return db.transaction("rw", [db.demoInvoices, db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoVouchers, db.demoShifts, db.demoPayments, db.demoStoreSettings], async () => {
+  return db.transaction("rw", [db.demoInvoices, db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoStampSettings, db.demoVouchers, db.demoShifts, db.demoPayments, db.demoStoreSettings], async () => {
     const invoice = await db.demoInvoices.get(invoiceId);
     if (!invoice) throw new Error("Invoice not found.");
     if (invoice.kind !== "invoice" || invoice.status !== "draft") throw new Error("Only a draft invoice can be issued.");
@@ -1103,4 +1123,43 @@ export async function demoDeletePayrollRun(runId: string) {
   const run = await db.demoPayrollRuns.get(runId);
   if (run?.status === "paid") throw new Error("Undo the payment before deleting this payroll.");
   await db.demoPayrollRuns.delete(runId);
+}
+
+// ---------- Product promos and stamp card ----------
+
+/** Demo mode starts with the stamp card switched off, so the owner can try setting it up. */
+async function readStamps(): Promise<StampSettings> {
+  const row = await db.demoStampSettings.get("stamps");
+  return row ? { enabled: row.enabled, stampsNeeded: row.stampsNeeded, earnPer: row.earnPer, minSpend: row.minSpend, reward: row.reward } : DEFAULT_STAMPS;
+}
+
+export async function demoGetStampSettings(): Promise<StampSettings> {
+  return readStamps();
+}
+
+export async function demoSaveStampSettings(settings: StampSettings) {
+  await db.demoStampSettings.put({ id: "stamps", ...settings });
+}
+
+export async function demoGetPromos(): Promise<ProductPromo[]> {
+  return db.demoPromos.toArray();
+}
+
+async function assertPromoProduct(productId: string) {
+  if (!(await db.demoProducts.get(productId))) throw new Error("Product not found.");
+}
+
+export async function demoCreatePromo(input: PromoInput) {
+  await assertPromoProduct(input.productId);
+  await db.demoPromos.put({ id: crypto.randomUUID(), ...input });
+}
+
+export async function demoUpdatePromo(promoId: string, input: PromoInput) {
+  await assertPromoProduct(input.productId);
+  if (!(await db.demoPromos.get(promoId))) throw new Error("Promo not found.");
+  await db.demoPromos.put({ id: promoId, ...input });
+}
+
+export async function demoDeletePromo(promoId: string) {
+  await db.demoPromos.delete(promoId);
 }

@@ -165,7 +165,7 @@ export default function CustomersPage() {
                       <p className="mt-1 truncate text-xs text-muted">{[customer.phone, customer.notes].filter(Boolean).join(" · ") || "—"}</p>
                       {reach ? <p className="mt-1 text-xs font-semibold text-gold">{t(`Spent enough for ${reach.name}.`, `Belanja sudah cukup untuk ${reach.name}.`)} <button className="rounded-md px-1 underline underline-offset-2 hover:bg-white/70 disabled:opacity-50" disabled={isSaving} onClick={() => void moveUp(customer, reach)} type="button">{t("Move up", "Naikkan")}</button></p> : null}
                     </div>
-                    <span className="text-right text-sm font-semibold">{customer.points}</span>
+                    <span className="text-right text-sm font-semibold">{customer.points}{customer.stamps > 0 ? <span className="block text-[11px] font-normal text-muted">{t(`${customer.stamps} ${customer.stamps === 1 ? "stamp" : "stamps"}`, `${customer.stamps} stempel`)}</span> : null}</span>
                     <span className="text-right text-sm">{row?.visits ?? 0}</span>
                     <span className="text-right text-sm font-semibold">{formatMoney(row?.spent ?? 0)}</span>
                     <span className="text-right text-xs text-muted">{row?.lastVisit ? formatDate(row.lastVisit, { dateStyle: "medium" }) : "—"}</span>

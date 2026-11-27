@@ -142,6 +142,7 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `tiers/page.tsx` | `/tiers` | Customer tiers: name, discount %, price list, spend to reach, on/off, and how many customers are in each. Add, edit, delete |
 | `price-lists/page.tsx` | `/price-lists` | Price lists (for example Reseller): add, rename, delete, and a table of every product with its cost, normal price, price on the list and margin. **Fill in every product** sets them all to the normal price minus a %, rounded to Rp 1.000 |
 | `vouchers/page.tsx` | `/vouchers` | Voucher codes: a % or fixed discount, a minimum order and an optional last day. Add, edit, delete, switch off |
+| `promos/page.tsx` | `/promos` | Managers and owners. Product promos (a % or an amount off one product, between two optional days, switched on or off) and the stamp card settings |
 | `shifts/page.tsx` | `/shifts` | Open a shift with the cash in the drawer, record cash in or out, close it by counting. Shows a recap (sales, money by payment method, discounts, tax, unpaid) and past shifts with any cash missing or extra |
 | `debts/page.tsx` | `/debts` | Two tabs: customers who still owe for "pay later" sales, and supplier bills not paid yet. Record payments against either, and add supplier bills |
 | `capital/page.tsx` | `/capital` | Owner only: the owner's own money put in or taken out, with the balance |
@@ -224,6 +225,7 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `catalog/demo-products.ts` | `demoProducts` | Four sample perfumes |
 | `sales/repository.ts` | `CartLine`, `cartTotals`, `toSalePayload`, `recordSale` | Cart rows, the subtotal / member discount / total sum, turning a cart into a sale (same product at the same price becomes one item with a quantity), and saving it |
 | `customers/repository.ts` | `getCustomers`, `createCustomer`, `updateCustomer`, `deleteCustomer`, `getCustomerStats`, `getLoyaltySettings`, `saveLoyaltySettings`, `pointsEarned`, `maxRedeemable` | Customers, their own discount, tier and points, and the points rules. Stats come from the sales table, so they never drift |
+| `promos/repository.ts` | `getPromos`, `createPromo`, `updatePromo`, `deletePromo`, `promoStatus`, `promoPrice`, `bestPromo`, `getStampSettings`, `saveStampSettings`, `stampsEarned`, `fullCards` | Product promos and the stamp card, and the rules for a promo price and the stamps a sale earns |
 | `tiers/repository.ts` | `getTiers`, `createTier`, `updateTier`, `deleteTier`, `tierOf`, `memberDiscountPct`, `customerPriceLevelId`, `tierToReach` | Customer tiers, and the rules for which discount and price list a customer gets and which tier they have spent enough for |
 | `price-lists/repository.ts` | `getPriceLevels`, `createPriceLevel`, `renamePriceLevel`, `deletePriceLevel`, `saveLevelPrices`, `levelPrice` | Price lists and the price of each product on them |
 | `settings/repository.ts` | `getStoreSettings`, `saveStoreSettings`, `getVouchers`, `createVoucher`, `updateVoucher`, `deleteVoucher`, `voucherProblem`, `findVoucher` | Store settings (checkout and invoices) and vouchers |
@@ -270,6 +272,7 @@ Migrations are SQL files that run in date order to build the database.
 | `20261127000300_price_levels_and_tiers.sql` | Tables `price_levels`, `product_prices`, `customer_tiers`; customers gain `tier_id`. Triggers check that a tier's price list and a customer's tier belong to the same store. New function `set_level_prices()`. `record_sale()` is unchanged |
 | `20261127000400_accounting.sql` | Tables `journal_entries`, `journal_lines` (owner only) and function `save_journal_entry()`, which checks that debits equal credits and that every account is in the chart. Payables gain `material_movement_id`, so a bill for an unpaid purchase points at the purchase. `record_material_movement()` now returns the new movement's id |
 | `20261127000500_staff_and_payroll.sql` | Tables `staff` (managers), `staff_pay` (owner only), `attendance` (one row per person per day), `payroll_runs` and `payslips` (owner only). Expenses gain `payment_method`. Functions `save_payroll_run()`, `pay_payroll_run()` (one Salaries expense per payslip) and `undo_payroll_payment()` |
+| `20261127000600_stamps_and_promos.sql` | Tables `product_promos` and `stamp_settings` (members read, managers change). Customers gain `stamps`; sales gain `stamps_earned`, `stamps_redeemed` and `stamp_discount`. `record_sale()` replaced again (version 5) with two more arguments, `target_stamp_cards` and `target_stamp_discount`, both defaulting to 0, so 15-argument calls (such as `issue_invoice`) still work |
 | `20261126000200_materials_and_purchasing.sql` | Tables `suppliers`, `materials`, `material_movements`; `record_material_movement()` (changes stock, updates average cost on purchases) and `complete_production_batch()` (uses materials and adds finished stock in one step) |
 
 **Row level security (RLS)** means the database itself checks who is asking. Even if someone bypassed the app, they could not read another shop's data. It is also why the real database returns nothing unless you are signed in.
@@ -307,6 +310,8 @@ CRUD means Create, Read, Update, Delete: the four things you can do to a record.
 | Staff member | yes | yes | everything (pay: owner only) | yes (attendance too; payslips keep the name) | `/staff` |
 | Attendance | yes | yes | yes | yes (Clear) | `/attendance` |
 | Payroll run | yes | yes | drafts | drafts (undo the payment first) | `/payroll` |
+| Product promo | yes | yes | everything | yes (past sales keep their price) | `/promos` |
+| Stamp card settings | saved the first time | yes | yes | no (switch it off) | `/promos` |
 
 Some things are left out on purpose:
 
@@ -422,7 +427,7 @@ Both follow Randu's Invoice and Stock Opname screens, shaped for how Vinoux sell
 
 **Stock counts** (`/stock-count`). Starting a count makes a sheet with a line for every active product and/or every material. Type what is on the shelf and **Save counts** as you go; **Same** copies the system number when the shelf matches. Nothing changes until the count is finished, and the differences shown compare with the stock right now. **Finish count** (`complete_stock_count`, one transaction) sets each counted item's stock to the count, logs every difference (products as `stock_take` in `/inventory`, materials as `adjustment`, shown as "Stock take", in `/materials`) and keeps the stock and unit cost of that moment on the sheet, so it reads the same later. Lines left empty are not changed. The value of the differences is worked out at cost (HPP for products, average cost for materials). It is shown on the sheet but not yet put into the profit and loss report.
 
-**Still to do (seen in Randu, not built yet):** several warehouses or branches, an online store, stamp cards, consignment and partner commissions, and assets with depreciation.
+**Still to do (seen in Randu, not built yet):** several warehouses or branches, an online store, consignment and partner commissions, and assets with depreciation.
 
 ## 13. Price lists and customer tiers
 
@@ -482,7 +487,23 @@ These follow Randu's staff features (AppSensi attendance reports, staff performa
 
 **Not covered yet:** staff clocking in on their own phone (with location or photo, like Randu's AppSensi app), cash advances (kasbon) as their own records, BPJS and PPh 21 calculations, and leave balances.
 
-## 16. How to do common things
+## 16. Promos and stamp cards
+
+These follow Randu's per-product promos and stamp card (kartu stempel), the two kinds of promotion it has besides vouchers and bundles.
+
+**Product promos** (`/promos`). A promo takes a percentage or a rupiah amount off each unit of one product, from a first day to a last day (either can be left empty for no limit), and can be switched off without deleting it. The list shows each promo as Running, starting on a later day, Ended or Off.
+
+At the POS (`tillPrice` in `src/app/pos/page.tsx`) a product's price is its price-list price, or the best running promo on its normal price when that is lower. **A promo and a price list do not add up**, so resellers on a cheaper list do not get both. The product card shows the price with the normal price struck through and the promo's name, and the cart line says which promo it came from. The member discount, vouchers, stamp cards and points still come off the cart as usual. Bundles keep their bundle price. The database needs no promo rules: `record_sale()` already records each item at the price it was sold at, so receipts, reports and profit use the promo price.
+
+**Stamp card.** Switched on, with the number of stamps that fill a card (1 to 100) and what a full card is worth in rupiah. A customer gets one stamp for each item, or one stamp for each sale of at least a minimum spend before tax. Only sales to a chosen customer earn stamps. The POS shows the customer's card (filled dots up to 20 stamps) and how many full cards they have; ticking **Use a full card** takes the card's value off the sale. It comes off after the voucher and before points, and never more than what is left to pay.
+
+`record_sale()` (version 5) counts stamps in the same transaction as the sale: it checks the customer has a full card, that the card's discount is no more than its value and that the sale's discount covers it, then takes the card's stamps off and adds the new ones. The demo store follows the same rules. The receipt shows the stamp card discount and the stamps earned, and the Customers page shows each customer's stamps under their points.
+
+**Order of discounts at checkout** (`cartTotals`): items (at price-list or promo prices), minus the member discount, minus the voucher, minus a stamp card, minus points, plus tax on what is left, then rounding.
+
+**Not covered yet:** promos on a whole category, "buy 2 get 1" offers, happy-hour times within a day, and stamp cards that expire.
+
+## 17. How to do common things
 
 - **Add a page:** create `src/app/<name>/page.tsx`, start it with `<AppNav title="..." />`, then add it to `navGroups` in `src/components/app-sidebar.tsx`. If it should be restricted, also add its path to `roleCanAccess` in `src/lib/supabase/proxy.ts`.
 - **Add a new kind of data:** write a migration for the table, add a repository function in `src/lib`, add the matching function in `src/lib/demo/store.ts` (and a table in `src/lib/offline/database.ts`), then call the repository function from the page.

@@ -19,10 +19,14 @@ export type SalePayload = {
   items: SaleLine[];
   /** Who bought, when a customer was chosen. Optional so sales queued before this still sync. */
   customerId?: string | null;
-  /** Amount taken off the items (rupiah): member discount + voucher + points. */
+  /** Amount taken off the items (rupiah): member discount + voucher + stamp card + points. */
   discount?: number;
   /** Loyalty points spent on this sale. Their value is part of `discount`. */
   pointsRedeemed?: number;
+  /** Full stamp cards used on this sale. */
+  stampCards?: number;
+  /** The part of `discount` that came from stamp cards. */
+  stampDiscount?: number;
   note?: string;
   voucherCode?: string | null;
   /** The part of `discount` that came from the voucher. */
@@ -46,6 +50,8 @@ export type CartLine = {
   unitPrice: number;
   bundleKey?: string;
   bundleName?: string;
+  /** The promo the price came from, shown in the cart. */
+  promoName?: string;
 };
 
 /** A sale put aside at the POS to finish later. Kept in this browser only. */
@@ -66,6 +72,8 @@ export type CheckoutOptions = {
   /** The customer's member discount, 0 to 100. */
   discountPct?: number;
   voucher?: { kind: "percent" | "fixed"; value: number } | null;
+  /** Rupiah value of the stamp cards being used. */
+  stampValue?: number;
   /** Rupiah value of the points being spent. */
   pointsValue?: number;
   taxPct?: number;
@@ -75,7 +83,7 @@ export type CheckoutOptions = {
 
 /**
  * Money totals for a cart, in this order: items, minus the member discount (a percentage),
- * minus the voucher, minus points, plus tax on what is left, then rounding. Discounts can bring
+ * minus the voucher, minus a stamp card, minus points, plus tax on what is left, then rounding. Discounts can bring
  * the total down to zero but not below. The database checks the same maths when the sale is saved.
  */
 export function cartTotals(lines: CartLine[], options: CheckoutOptions = {}) {
@@ -84,19 +92,22 @@ export function cartTotals(lines: CartLine[], options: CheckoutOptions = {}) {
   const afterMember = subtotal - memberDiscount;
   const voucher = options.voucher;
   const voucherDiscount = voucher ? Math.min(afterMember, roundMoney(voucher.kind === "percent" ? (afterMember * voucher.value) / 100 : voucher.value)) : 0;
-  const pointsDiscount = Math.max(0, Math.min(afterMember - voucherDiscount, roundMoney(options.pointsValue ?? 0)));
-  const discount = memberDiscount + voucherDiscount + pointsDiscount;
+  const stampDiscount = Math.max(0, Math.min(afterMember - voucherDiscount, roundMoney(options.stampValue ?? 0)));
+  const pointsDiscount = Math.max(0, Math.min(afterMember - voucherDiscount - stampDiscount, roundMoney(options.pointsValue ?? 0)));
+  const discount = memberDiscount + voucherDiscount + stampDiscount + pointsDiscount;
   const taxable = subtotal - discount;
   const tax = roundMoney((taxable * (options.taxPct ?? 0)) / 100);
   const beforeRounding = taxable + tax;
   const step = options.roundingStep ?? 0;
   const rounding = step > 0 ? Math.round(beforeRounding / step) * step - beforeRounding : 0;
-  return { subtotal, memberDiscount, voucherDiscount, pointsDiscount, discount, tax, rounding, total: beforeRounding + rounding };
+  return { subtotal, memberDiscount, voucherDiscount, stampDiscount, pointsDiscount, discount, tax, rounding, total: beforeRounding + rounding };
 }
 
 export type SaleOptions = {
   customer?: { id: string; discountPct: number } | null;
   points?: { redeemed: number; pointValue: number };
+  /** Full stamp cards used and what one card is worth. Needs a customer. */
+  stamps?: { cards: number; reward: number };
   voucher?: { code: string; kind: "percent" | "fixed"; value: number } | null;
   taxPct?: number;
   roundingStep?: number;
@@ -118,9 +129,11 @@ export function toSalePayload(saleId: string, lines: CartLine[], paymentMethod: 
   const customer = options.customer ?? null;
   // Points need a customer; the database checks the balance again when the sale is saved.
   const redeemed = customer ? Math.max(0, Math.floor(options.points?.redeemed ?? 0)) : 0;
+  const cards = customer ? Math.max(0, Math.floor(options.stamps?.cards ?? 0)) : 0;
   const totals = cartTotals(lines, {
     discountPct: customer?.discountPct ?? 0,
     voucher: options.voucher ?? null,
+    stampValue: cards * (options.stamps?.reward ?? 0),
     pointsValue: redeemed * (options.points?.pointValue ?? 0),
     taxPct: options.taxPct,
     roundingStep: options.roundingStep,
@@ -134,6 +147,9 @@ export function toSalePayload(saleId: string, lines: CartLine[], paymentMethod: 
     customerId: customer?.id ?? null,
     discount: totals.discount,
     pointsRedeemed: redeemed,
+    // A card is only used up when it takes something off.
+    stampCards: totals.stampDiscount > 0 ? cards : 0,
+    stampDiscount: totals.stampDiscount,
     note: options.note?.trim() ?? "",
     voucherCode: options.voucher && totals.voucherDiscount > 0 ? options.voucher.code : null,
     voucherDiscount: totals.voucherDiscount,
@@ -169,6 +185,8 @@ export async function recordSale(payload: SalePayload) {
     target_rounding: payload.rounding ?? 0,
     target_paid: payload.paid !== false,
     target_due_on: payload.dueOn ?? null,
+    // Only sent when a card is used, so other sales call record_sale() exactly as before.
+    ...(payload.stampCards ? { target_stamp_cards: payload.stampCards, target_stamp_discount: payload.stampDiscount ?? 0 } : {}),
   });
 
   if (error) throw error;

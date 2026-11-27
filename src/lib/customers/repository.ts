@@ -16,6 +16,8 @@ export type Customer = {
   tierId: string | null;
   /** Loyalty points balance. Only sales change it: earned on each sale, spent as a discount. */
   points: number;
+  /** Stamp card balance, full cards included. Only sales change it. */
+  stamps: number;
 };
 
 export type CustomerInput = Pick<Customer, "name" | "phone" | "notes" | "discountPct"> & { tierId?: string | null };
@@ -25,7 +27,7 @@ export type CustomerStats = { visits: number; spent: number; discounts: number; 
 /** The sale fields customer stats need. */
 export type CustomerSale = { customerId: string; total: number; discount: number; createdAt: string };
 
-type CustomerRow = { id: string; name: string; phone: string; notes: string; discount_pct: number | string; points: number | null; tier_id: string | null };
+type CustomerRow = { id: string; name: string; phone: string; notes: string; discount_pct: number | string; points: number | null; tier_id: string | null; stamps?: number | null };
 
 function validate(input: CustomerInput) {
   if (!input.name.trim()) throw new Error("Enter the customer's name.");
@@ -38,9 +40,9 @@ export async function getCustomers(): Promise<Customer[]> {
   if (isAuthDisabled()) return demoGetCustomers();
   const storeId = getStoreId();
   if (!storeId) return [];
-  const { data, error } = await createClient().from("customers").select("id, name, phone, notes, discount_pct, points, tier_id").eq("store_id", storeId).order("name");
+  const { data, error } = await createClient().from("customers").select("id, name, phone, notes, discount_pct, points, tier_id, stamps").eq("store_id", storeId).order("name");
   if (error) throw error;
-  return (data as CustomerRow[]).map((row) => ({ id: row.id, name: row.name, phone: row.phone, notes: row.notes, discountPct: Number(row.discount_pct), points: Number(row.points ?? 0), tierId: row.tier_id ?? null }));
+  return (data as CustomerRow[]).map((row) => ({ id: row.id, name: row.name, phone: row.phone, notes: row.notes, discountPct: Number(row.discount_pct), points: Number(row.points ?? 0), tierId: row.tier_id ?? null, stamps: Number(row.stamps ?? 0) }));
 }
 
 /** Adds a customer and returns it, so the POS can select a customer it just added. */
@@ -52,7 +54,7 @@ export async function createCustomer(input: CustomerInput): Promise<Customer> {
   const values = clean(input);
   const { data, error } = await createClient().from("customers").insert({ store_id: storeId, name: values.name, phone: values.phone, notes: values.notes, discount_pct: values.discountPct, tier_id: values.tierId }).select("id").single();
   if (error) throw error;
-  return { id: data.id, ...values, points: 0 };
+  return { id: data.id, ...values, points: 0, stamps: 0 };
 }
 
 export async function updateCustomer(customerId: string, input: CustomerInput) {

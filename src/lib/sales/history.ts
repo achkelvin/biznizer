@@ -11,7 +11,7 @@ export type SaleRecord = {
   /** Missing on sales made before customers were tracked. */
   customerId?: string | null;
   customerName?: string | null;
-  /** Amount taken off the items (rupiah): member discount plus points. total is already after it. */
+  /** Amount taken off the items (rupiah): member discount, voucher, stamp card and points. total is already after it. */
   discount?: number;
   /** Only filled in for a single receipt. */
   customerPhone?: string | null;
@@ -19,6 +19,11 @@ export type SaleRecord = {
   pointsRedeemed?: number;
   /** The part of discount that came from points. */
   pointsDiscount?: number;
+  stampsEarned?: number;
+  /** Stamps used up: full cards times the stamps a card needs. */
+  stampsRedeemed?: number;
+  /** The part of discount that came from a stamp card. */
+  stampDiscount?: number;
   note?: string;
   voucherCode?: string | null;
   /** The part of discount that came from the voucher. */
@@ -54,6 +59,9 @@ type SaleRow = {
   points_earned?: number | null;
   points_redeemed?: number | null;
   points_discount?: number | string | null;
+  stamps_earned?: number | null;
+  stamps_redeemed?: number | null;
+  stamp_discount?: number | string | null;
   note?: string | null;
   voucher_code?: string | null;
   voucher_discount?: number | string | null;
@@ -98,7 +106,7 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
   const supabase = createClient();
   const { data: sale, error: saleError } = await supabase
     .from("sales")
-    .select("id, total, payment_method, created_at, customer_id, discount, points_earned, points_redeemed, points_discount, note, voucher_code, voucher_discount, tax, rounding, paid_amount, due_on, shift_id")
+    .select("id, total, payment_method, created_at, customer_id, discount, points_earned, points_redeemed, points_discount, stamps_earned, stamps_redeemed, stamp_discount, note, voucher_code, voucher_discount, tax, rounding, paid_amount, due_on, shift_id")
     .eq("store_id", storeId)
     .eq("id", saleId)
     .maybeSingle();
@@ -136,6 +144,9 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
     pointsEarned: Number(typedSale.points_earned ?? 0),
     pointsRedeemed: Number(typedSale.points_redeemed ?? 0),
     pointsDiscount: Number(typedSale.points_discount ?? 0),
+    stampsEarned: Number(typedSale.stamps_earned ?? 0),
+    stampsRedeemed: Number(typedSale.stamps_redeemed ?? 0),
+    stampDiscount: Number(typedSale.stamp_discount ?? 0),
     note: typedSale.note ?? "",
     voucherCode: typedSale.voucher_code ?? null,
     voucherDiscount: Number(typedSale.voucher_discount ?? 0),

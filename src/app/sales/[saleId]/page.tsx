@@ -61,7 +61,8 @@ export default function SaleDetailPage({ params }: { params: Promise<{ saleId: s
   const discount = sale.discount ?? 0;
   const pointsDiscount = sale.pointsDiscount ?? 0;
   const voucherDiscount = sale.voucherDiscount ?? 0;
-  const memberDiscount = Math.max(0, discount - pointsDiscount - voucherDiscount);
+  const stampDiscount = sale.stampDiscount ?? 0;
+  const memberDiscount = Math.max(0, discount - pointsDiscount - voucherDiscount - stampDiscount);
   const tax = sale.tax ?? 0;
   const rounding = sale.rounding ?? 0;
   const itemsTotal = sale.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
@@ -80,12 +81,14 @@ export default function SaleDetailPage({ params }: { params: Promise<{ saleId: s
     discount > 0 || tax > 0 || rounding !== 0 ? `${t("Subtotal", "Subtotal")}: ${formatMoney(itemsTotal)}` : null,
     memberDiscount > 0 ? `${t("Member discount", "Diskon member")}: -${formatMoney(memberDiscount)}` : null,
     voucherDiscount > 0 ? `${t("Voucher", "Voucher")} ${sale.voucherCode ?? ""}: -${formatMoney(voucherDiscount)}` : null,
+    stampDiscount > 0 ? `${t("Stamp card", "Kartu stempel")}: -${formatMoney(stampDiscount)}` : null,
     pointsDiscount > 0 ? `${pointsUsedLabel}: -${formatMoney(pointsDiscount)}` : null,
     tax > 0 ? `${t("Tax", "Pajak")}: ${formatMoney(tax)}` : null,
     rounding !== 0 ? `${t("Rounding", "Pembulatan")}: ${rounding > 0 ? "" : "-"}${formatMoney(Math.abs(rounding))}` : null,
     `Total: ${formatMoney(sale.total)}`,
     owed > 0 ? t(`Still to pay: ${formatMoney(owed)}`, `Sisa tagihan: ${formatMoney(owed)}`) : `${t("Paid by", "Dibayar dengan")} ${paymentLabel(sale.paymentMethod)}`,
-    sale.pointsEarned ? t(`You earned ${sale.pointsEarned} points.`, `Anda mendapat ${sale.pointsEarned} poin.`) : null,
+    sale.pointsEarned ? t(`You earned ${sale.pointsEarned} ${sale.pointsEarned === 1 ? "point" : "points"}.`, `Anda mendapat ${sale.pointsEarned} poin.`) : null,
+    sale.stampsEarned ? t(`You earned ${sale.stampsEarned} ${sale.stampsEarned === 1 ? "stamp" : "stamps"}.`, `Anda mendapat ${sale.stampsEarned} stempel.`) : null,
     "",
     settings.receiptFooter || t("Thank you!", "Terima kasih!"),
   ].filter((line) => line !== null).join("\n");
@@ -127,13 +130,14 @@ export default function SaleDetailPage({ params }: { params: Promise<{ saleId: s
               <div className="flex justify-between"><span>{t("Subtotal", "Subtotal")}</span><span>{formatMoney(itemsTotal)}</span></div>
               {memberDiscount > 0 ? <div className="flex justify-between text-success"><span>{t("Member discount", "Diskon member")}</span><span>−{formatMoney(memberDiscount)}</span></div> : null}
               {voucherDiscount > 0 ? <div className="flex justify-between text-success"><span>{t("Voucher", "Voucher")} {sale.voucherCode}</span><span>−{formatMoney(voucherDiscount)}</span></div> : null}
+              {stampDiscount > 0 ? <div className="flex justify-between text-success"><span>{t("Stamp card", "Kartu stempel")}</span><span>−{formatMoney(stampDiscount)}</span></div> : null}
               {pointsDiscount > 0 ? <div className="flex justify-between text-success"><span>{pointsUsedLabel}</span><span>−{formatMoney(pointsDiscount)}</span></div> : null}
               {tax > 0 ? <div className="flex justify-between"><span>{t("Tax", "Pajak")}</span><span>{formatMoney(tax)}</span></div> : null}
               {rounding !== 0 ? <div className="flex justify-between"><span>{t("Rounding", "Pembulatan")}</span><span>{rounding > 0 ? "" : "−"}{formatMoney(Math.abs(rounding))}</span></div> : null}
             </div>
           ) : null}
           <div className="flex justify-between border-t border-ink/10 pt-5 text-xl font-semibold"><span>Total</span><span>{formatMoney(sale.total)}</span></div>
-          {sale.pointsEarned ? <p className="mt-3 text-right text-sm text-muted">{t(`Earned ${sale.pointsEarned} points`, `Dapat ${sale.pointsEarned} poin`)}</p> : null}
+          {sale.pointsEarned || sale.stampsEarned ? <p className="mt-3 text-right text-sm text-muted">{[sale.pointsEarned ? t(`Earned ${sale.pointsEarned} ${sale.pointsEarned === 1 ? "point" : "points"}`, `Dapat ${sale.pointsEarned} poin`) : null, sale.stampsEarned ? t(`${sale.stampsEarned} ${sale.stampsEarned === 1 ? "stamp" : "stamps"}`, `${sale.stampsEarned} stempel`) : null].filter(Boolean).join(" · ")}</p> : null}
           {sale.note ? <p className="mt-4 border-t border-ink/10 pt-4 text-sm text-muted">{t("Note", "Catatan")}: {sale.note}</p> : null}
 
           {payments.length > 0 || owed > 0 ? (

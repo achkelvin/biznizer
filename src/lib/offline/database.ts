@@ -17,6 +17,7 @@ import type { CustomerTier } from "@/lib/tiers/repository";
 import type { ManualEntry } from "@/lib/accounting/journal";
 import type { Attendance, Staff } from "@/lib/staff/repository";
 import type { PayrollRun } from "@/lib/staff/payroll";
+import type { ProductPromo, StampSettings } from "@/lib/promos/repository";
 import type { ProductionBatch } from "@/lib/production/repository";
 import type { SaleDetail } from "@/lib/sales/history";
 import type { HeldSale, SalePayload } from "@/lib/sales/repository";
@@ -65,6 +66,8 @@ export class BiznizerDatabase extends Dexie {
   demoStaff!: EntityTable<Staff, "id">;
   demoAttendance!: EntityTable<Attendance, "id">;
   demoPayrollRuns!: EntityTable<PayrollRun, "id">;
+  demoPromos!: EntityTable<ProductPromo, "id">;
+  demoStampSettings!: EntityTable<StampSettings & { id: string }, "id">;
   // Sales put aside at the POS. Kept on this device in both modes.
   heldSales!: EntityTable<HeldSale, "id">;
 
@@ -147,6 +150,10 @@ export class BiznizerDatabase extends Dexie {
       demoStaff: "id, name",
       demoAttendance: "id, date, staffId",
       demoPayrollRuns: "id, period",
+    });
+    this.version(16).stores({
+      demoPromos: "id, productId",
+      demoStampSettings: "id",
     });
   }
 }

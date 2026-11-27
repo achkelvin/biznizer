@@ -10,6 +10,7 @@ import type { CatalogProduct } from "@/lib/catalog/types";
 import { createCustomer, DEFAULT_LOYALTY, getCustomers, getLoyaltySettings, maxRedeemable, pointsEarned, type Customer, type LoyaltySettings } from "@/lib/customers/repository";
 import { offlineDatabase } from "@/lib/offline/database";
 import { getPriceLevels, levelPrice, type PriceLevel } from "@/lib/price-lists/repository";
+import { bestPromo, DEFAULT_STAMPS, fullCards, getPromos, getStampSettings, promoPrice, stampsEarned, type ProductPromo, type StampSettings } from "@/lib/promos/repository";
 import { customerPriceLevelId, getTiers, memberDiscountPct, tierOf, type CustomerTier } from "@/lib/tiers/repository";
 import { localDateKey } from "@/lib/reports/summary";
 import { cartTotals, PAYMENT_METHODS, recordSale, toSalePayload, type CartLine, type HeldSale, type PaymentMethod } from "@/lib/sales/repository";
@@ -44,6 +45,10 @@ export default function PointOfSale() {
   const [newCustomer, setNewCustomer] = useState<{ name: string; phone: string } | null>(null);
   const [loyalty, setLoyalty] = useState<LoyaltySettings>(DEFAULT_LOYALTY);
   const [pointsInput, setPointsInput] = useState("");
+  const [promos, setPromos] = useState<ProductPromo[]>([]);
+  const [stampRules, setStampRules] = useState<StampSettings>(DEFAULT_STAMPS);
+  // Whether the cashier is using one of the customer's full stamp cards on this sale.
+  const [useCard, setUseCard] = useState(false);
   // The last sale recorded online, so its receipt can be opened, printed or shared.
   const [lastSaleId, setLastSaleId] = useState<string | null>(null);
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
@@ -124,7 +129,7 @@ export default function PointOfSale() {
     };
     // Bundles and customers are extras: if they cannot load (offline), the till still sells products.
     const loadExtras = async () => {
-      const [bundleRows, customerRows, loyaltyRow, settingsRow, voucherRows, shiftRow, heldRows, tierRows, levelRows] = await Promise.allSettled([getBundles(), getCustomers(), getLoyaltySettings(), getStoreSettings(), getVouchers(), getOpenShift(), offlineDatabase.heldSales.orderBy("createdAt").toArray(), getTiers(), getPriceLevels()]);
+      const [bundleRows, customerRows, loyaltyRow, settingsRow, voucherRows, shiftRow, heldRows, tierRows, levelRows, promoRows, stampRow] = await Promise.allSettled([getBundles(), getCustomers(), getLoyaltySettings(), getStoreSettings(), getVouchers(), getOpenShift(), offlineDatabase.heldSales.orderBy("createdAt").toArray(), getTiers(), getPriceLevels(), getPromos(), getStampSettings()]);
       if (bundleRows.status === "fulfilled") setBundles(bundleRows.value.filter((bundle) => bundle.active));
       if (customerRows.status === "fulfilled") setCustomers(customerRows.value);
       if (loyaltyRow.status === "fulfilled") setLoyalty(loyaltyRow.value);
@@ -134,6 +139,8 @@ export default function PointOfSale() {
       if (heldRows.status === "fulfilled") setHeld(heldRows.value);
       if (tierRows.status === "fulfilled") setTiers(tierRows.value);
       if (levelRows.status === "fulfilled") setPriceLevels(levelRows.value);
+      if (promoRows.status === "fulfilled") setPromos(promoRows.value);
+      if (stampRow.status === "fulfilled") setStampRules(stampRow.value);
     };
 
     updateConnection();
@@ -164,7 +171,12 @@ export default function PointOfSale() {
   const appliedVoucher = appliedCode ? findVoucher(vouchers, appliedCode) : undefined;
   const voucherIssue = appliedCode ? voucherProblem(appliedVoucher, subtotal, localDateKey(new Date())) : null;
   const activeVoucher = appliedCode && !voucherIssue ? appliedVoucher : undefined;
-  const checkout = { discountPct: memberPct, voucher: activeVoucher ? { kind: activeVoucher.kind, value: activeVoucher.value } : null, taxPct: settings.taxPct, roundingStep: settings.roundingStep };
+  // Stamp card: one full card can be used on a sale. It comes off after the voucher, before points.
+  const cardsHeld = customer ? fullCards(customer.stamps, stampRules) : 0;
+  // Stamps shown on the card: a balance that is an exact number of cards shows a full card, not an empty one.
+  const cardProgress = customer && customer.stamps > 0 ? customer.stamps % stampRules.stampsNeeded || stampRules.stampsNeeded : 0;
+  const cardsToUse = useCard && cardsHeld > 0 ? 1 : 0;
+  const checkout = { discountPct: memberPct, voucher: activeVoucher ? { kind: activeVoucher.kind, value: activeVoucher.value } : null, stampValue: cardsToUse * stampRules.reward, taxPct: settings.taxPct, roundingStep: settings.roundingStep };
   const beforePoints = cartTotals(cart, checkout);
   // Points the cashier asked to use, limited to the balance and to what is left before tax.
   const maxPoints = customer ? maxRedeemable(beforePoints.subtotal - beforePoints.discount, customer.points, loyalty) : 0;
@@ -172,9 +184,24 @@ export default function PointOfSale() {
   const totals = cartTotals(cart, { ...checkout, pointsValue: pointsToUse * loyalty.pointValue });
   // Points are earned on what was spent, not on the tax.
   const willEarn = customer ? pointsEarned(totals.total - totals.tax, loyalty) : 0;
+  const units = cart.reduce((sum, line) => sum + line.quantity, 0);
+  const willStamp = customer ? stampsEarned(units, totals.total - totals.tax, stampRules) : 0;
+  const earnParts = [willEarn > 0 ? t(`${willEarn} ${willEarn === 1 ? "point" : "points"}`, `${willEarn} poin`) : null, willStamp > 0 ? t(`${willStamp} ${willStamp === 1 ? "stamp" : "stamps"}`, `${willStamp} stempel`) : null].filter(Boolean);
   // Change to give back for cash, when the cashier typed what the customer handed over.
   const change = paymentMethod === "cash" && !payLater && cashReceived ? parseInput(cashReceived) - totals.total : null;
-  const units = cart.reduce((sum, line) => sum + line.quantity, 0);
+  const today = localDateKey(new Date());
+
+  /**
+   * A product's price at the till: its price-list price, or the best running promo on its normal
+   * price when that is lower. A promo and a price list do not add up.
+   */
+  const tillPrice = (product: CatalogProduct, level: PriceLevel | null) => {
+    const listed = levelPrice(product, level);
+    const promo = bestPromo(promos, product.id, product.price, today);
+    const onPromo = promo ? promoPrice(product.price, promo) : listed;
+    return onPromo < listed && promo ? { price: onPromo, promo } : { price: listed, promo: null };
+  };
+  const promoLabel = (promo: ProductPromo) => promo.name || (promo.kind === "percent" ? `−${promo.value}%` : t("Promo", "Promo"));
 
   /** How many of a product are already in the cart, alone and inside bundles. */
   const inCart = useCallback((productId: string, lines: CartLine[]) => lines.filter((line) => line.productId === productId).reduce((sum, line) => sum + line.quantity, 0), []);
@@ -197,7 +224,8 @@ export default function PointOfSale() {
       if (inCart(product.id, current) >= product.stock) return current;
       const existing = current.find((line) => line.productId === product.id && !line.bundleKey);
       if (existing) return current.map((line) => (line === existing ? { ...line, quantity: line.quantity + 1 } : line));
-      return [...current, { key: crypto.randomUUID(), productId: product.id, name: product.name, quantity: 1, unitPrice: levelPrice(product, priceLevel) }];
+      const till = tillPrice(product, priceLevel);
+      return [...current, { key: crypto.randomUUID(), productId: product.id, name: product.name, quantity: 1, unitPrice: till.price, promoName: till.promo ? promoLabel(till.promo) : undefined }];
     });
   }
 
@@ -227,14 +255,16 @@ export default function PointOfSale() {
 
   const removeGroup = (key: string) => setCart((current) => current.filter((line) => (line.bundleKey ?? line.key) !== key));
 
-  /** Prices the cart at a price list ("" for normal prices). Bundles keep their bundle price. */
+  /** Prices the cart at a price list ("" for normal prices) and running promos. Bundles keep their bundle price. */
   function applyPriceLevel(levelId: string) {
     const level = priceLevels.find((row) => row.id === levelId) ?? null;
     setPriceLevelId(levelId);
     setCart((current) => current.map((line) => {
       if (line.bundleKey) return line;
       const product = products.find((row) => row.id === line.productId);
-      return product ? { ...line, unitPrice: levelPrice(product, level) } : line;
+      if (!product) return line;
+      const till = tillPrice(product, level);
+      return { ...line, unitPrice: till.price, promoName: till.promo ? promoLabel(till.promo) : undefined };
     }));
   }
 
@@ -242,6 +272,7 @@ export default function PointOfSale() {
   function chooseCustomer(id: string, list: Customer[] = customers) {
     setCustomerId(id);
     setPointsInput("");
+    setUseCard(false);
     applyPriceLevel(customerPriceLevelId(list.find((row) => row.id === id), tiers) ?? "");
   }
 
@@ -274,6 +305,7 @@ export default function PointOfSale() {
     const payload = toSalePayload(crypto.randomUUID(), cart, paymentMethod, {
       customer: customer ? { id: customer.id, discountPct: memberPct } : null,
       points: { redeemed: pointsToUse, pointValue: loyalty.pointValue },
+      stamps: { cards: cardsToUse, reward: stampRules.reward },
       voucher: activeVoucher ? { code: activeVoucher.code, kind: activeVoucher.kind, value: activeVoucher.value } : null,
       taxPct: settings.taxPct,
       roundingStep: settings.roundingStep,
@@ -299,7 +331,7 @@ export default function PointOfSale() {
       }
       setSaleStatus(text("Sale recorded", "Penjualan tercatat"));
       setLastSaleId(payload.saleId);
-      // Points balances changed; refresh them for the next sale.
+      // Points and stamp balances changed; refresh them for the next sale.
       void getCustomers().then(setCustomers).catch(() => undefined);
       // Show the new stock levels straight away; if this fails the sale is still recorded.
       void refreshCatalog().then(setProducts).catch(() => undefined);
@@ -317,6 +349,7 @@ export default function PointOfSale() {
     setCustomerId("");
     setPriceLevelId("");
     setPointsInput("");
+    setUseCard(false);
     setVoucherInput("");
     setAppliedCode("");
     setNote("");
@@ -335,6 +368,7 @@ export default function PointOfSale() {
     setCustomerId("");
     setPriceLevelId("");
     setPointsInput("");
+    setUseCard(false);
     setSaleStatus(text(`Sale put aside as ${sale.label}`, `Penjualan disimpan sebagai ${sale.label}`));
   }
 
@@ -425,17 +459,20 @@ export default function PointOfSale() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {products.map((product) => (
+            {products.map((product) => {
+              const till = tillPrice(product, priceLevel);
+              return (
               <button className="group inset-panel p-4 text-left transition duration-200 hover:-translate-y-0.5 hover:border-brand hover:shadow-[0_10px_24px_rgba(199,92,59,0.08)] disabled:cursor-not-allowed disabled:opacity-40" disabled={stockLeft(product) <= 0} key={product.id} onClick={() => addToCart(product)}>
                 <div className="flex aspect-[4/3] items-end rounded-xl bg-[#efe4d8] p-4 text-4xl font-semibold text-brand transition group-hover:bg-[#f3d7c8]">{product.name.slice(0, 1)}</div>
-                <p className="mt-4 text-[11px] font-bold uppercase tracking-[0.2em] text-subtle">{product.category === "Uncategorized" ? t("Uncategorized", "Tanpa kategori") : product.category}</p>
+                <p className="mt-4 flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-[0.2em] text-subtle"><span className="truncate">{product.category === "Uncategorized" ? t("Uncategorized", "Tanpa kategori") : product.category}</span>{till.promo ? <span className="shrink-0 rounded-full bg-success-soft px-2 py-0.5 tracking-[0.08em] text-success">{promoLabel(till.promo)}</span> : null}</p>
                 <div className="mt-2 flex items-center justify-between gap-4">
                   <span className="font-semibold text-ink">{product.name}</span>
-                  <span className="text-right text-sm font-medium text-ink">{formatMoney(levelPrice(product, priceLevel))}{levelPrice(product, priceLevel) !== product.price ? <span className="block text-xs font-normal text-muted line-through">{formatMoney(product.price)}</span> : null}</span>
+                  <span className="text-right text-sm font-medium text-ink">{formatMoney(till.price)}{till.price !== product.price ? <span className="block text-xs font-normal text-muted line-through">{formatMoney(product.price)}</span> : null}</span>
                 </div>
                 <p className="mt-2 text-xs text-muted">{product.stock === 0 ? t("Out of stock", "Stok habis") : t(`${product.stock} in stock`, `Stok ${product.stock}`)} · {product.sku}</p>
               </button>
-            ))}
+              );
+            })}
           </div>
         </section>
 
@@ -513,6 +550,24 @@ export default function PointOfSale() {
                 ) : null}
               </div>
             ) : null}
+            {customer && stampRules.enabled ? (
+              <div className="mt-3 rounded-xl bg-white/50 p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-muted">{t("Stamp card", "Kartu stempel")}: <span className="font-semibold text-ink">{cardProgress}/{stampRules.stampsNeeded}</span>{cardsHeld > 0 ? <span className="font-semibold text-success"> · {t(`${cardsHeld} full ${cardsHeld === 1 ? "card" : "cards"}`, `${cardsHeld} kartu penuh`)}</span> : null}</p>
+                </div>
+                {stampRules.stampsNeeded <= 20 ? (
+                  <div aria-hidden="true" className="mt-2 flex flex-wrap gap-1">
+                    {Array.from({ length: stampRules.stampsNeeded }, (_, index) => <span className={`h-3 w-3 rounded-full border ${index < cardProgress ? "border-brand bg-brand" : "border-ink/30 bg-white"}`} key={index} />)}
+                  </div>
+                ) : null}
+                {cardsHeld > 0 ? (
+                  <label className="mt-2 flex items-center gap-2 font-semibold text-ink">
+                    <input checked={useCard} type="checkbox" onChange={(event) => setUseCard(event.target.checked)} />
+                    {t(`Use a full card (−${formatMoney(stampRules.reward)})`, `Pakai kartu penuh (−${formatMoney(stampRules.reward)})`)}
+                  </label>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           <div className="min-h-40 flex-1 py-4">
@@ -534,7 +589,7 @@ export default function PointOfSale() {
                 <div className="flex items-center justify-between gap-3 border-b border-ink/10 py-3 text-sm" key={line.key}>
                   <span className="min-w-0">
                     <span className="block truncate text-ink">{line.name}</span>
-                    <span className="text-xs text-muted">{formatMoney(line.unitPrice)}</span>
+                    <span className="text-xs text-muted">{formatMoney(line.unitPrice)}{line.promoName ? <span className="ml-1 font-semibold text-success">· {line.promoName}</span> : null}</span>
                   </span>
                   <span className="flex shrink-0 items-center gap-2">
                     <button aria-label={t(`One less ${line.name}`, `Kurangi ${line.name}`)} className={stepClass} onClick={() => changeQuantity(line, -1)} type="button">−</button>
@@ -564,6 +619,7 @@ export default function PointOfSale() {
               {totals.discount > 0 || totals.tax > 0 || totals.rounding !== 0 ? <div className="flex justify-between"><span>{t("Subtotal", "Subtotal")}</span><span>{formatMoney(totals.subtotal)}</span></div> : null}
               {totals.memberDiscount > 0 ? <div className="flex justify-between text-success"><span>{memberTier ? memberTier.name : t("Member discount", "Diskon member")} ({memberPct}%)</span><span>−{formatMoney(totals.memberDiscount)}</span></div> : null}
               {totals.voucherDiscount > 0 ? <div className="flex justify-between text-success"><span>{t("Voucher", "Voucher")} {activeVoucher?.code}</span><span>−{formatMoney(totals.voucherDiscount)}</span></div> : null}
+              {totals.stampDiscount > 0 ? <div className="flex justify-between text-success"><span>{t("Stamp card", "Kartu stempel")}</span><span>−{formatMoney(totals.stampDiscount)}</span></div> : null}
               {totals.pointsDiscount > 0 ? <div className="flex justify-between text-success"><span>{t(`Points (${pointsToUse})`, `Poin (${pointsToUse})`)}</span><span>−{formatMoney(totals.pointsDiscount)}</span></div> : null}
               {totals.tax > 0 ? <div className="flex justify-between"><span>{t(`Tax (${settings.taxPct}%)`, `Pajak (${settings.taxPct}%)`)}</span><span>{formatMoney(totals.tax)}</span></div> : null}
               {totals.rounding !== 0 ? <div className="flex justify-between"><span>{t("Rounding", "Pembulatan")}</span><span>{totals.rounding > 0 ? "" : "−"}{formatMoney(Math.abs(totals.rounding))}</span></div> : null}
@@ -572,7 +628,7 @@ export default function PointOfSale() {
               <span>Total</span>
               <span>{formatMoney(totals.total)}</span>
             </div>
-            {willEarn > 0 && cart.length > 0 ? <p className="mt-1 text-right text-xs text-muted">{t(`Earns ${willEarn} points`, `Dapat ${willEarn} poin`)}</p> : null}
+            {earnParts.length > 0 && cart.length > 0 ? <p className="mt-1 text-right text-xs text-muted">{t(`Earns ${earnParts.join(" and ")}`, `Dapat ${earnParts.join(" dan ")}`)}</p> : null}
 
             <div className="mt-5 grid grid-cols-5 overflow-hidden rounded-xl border border-ink/10 bg-white/40 text-xs" role="group" aria-label={t("Payment method", "Metode pembayaran")}>
               {PAYMENT_METHODS.map((method) => (
