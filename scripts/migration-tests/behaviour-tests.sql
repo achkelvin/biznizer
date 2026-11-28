@@ -302,4 +302,98 @@ values ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000a2', $$select complete_production_batch('00000000-0000-0000-0000-0000000000c1', (select id from production_batches where name = 'Batch 1'), '[{"material_id":"00000000-0000-0000-0000-000000000801","quantity":300}]', '[{"product_id":"00000000-0000-0000-0000-0000000000d2","quantity":4,"unit_cost":60000}]')$$);
 select pg_temp.eq('batch: alcohol 600, Cedar 8 -> 12 (main 5 -> 9), cost (8 x 89.090,91 + 4 x 60.000) / 12', (select (select round(stock) from materials where id = '00000000-0000-0000-0000-000000000801') || ' ' || i.quantity || ' ' || main_stock(i.store_id, i.product_id) || ' ' || p.cost || ' ' || (select status from production_batches where name = 'Batch 1') from inventory i join products p on p.id = i.product_id where i.product_id = '00000000-0000-0000-0000-0000000000d2'), '600 12 9 79393.94 completed');
 
+\echo '== Fixed assets (the books work out depreciation; the table only holds the register)'
+
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', $$insert into fixed_assets (store_id, name, category, acquired_on, cost, residual_value, useful_life_months, method, paid_from) values ('00000000-0000-0000-0000-0000000000c1', 'Filling machine', 'equipment', '2026-01-15', 4800000, 0, 48, 'straight_line', 'bank')$$);
+select pg_temp.eq('the owner adds an asset; who added it is kept', (select name || ' ' || round(cost) || ' ' || (created_by = '00000000-0000-0000-0000-0000000000a1') from fixed_assets), 'Filling machine 4800000 true');
+select pg_temp.refused('a manager adding an asset', '00000000-0000-0000-0000-0000000000a2', $$insert into fixed_assets (store_id, name, acquired_on, cost, useful_life_months) values ('00000000-0000-0000-0000-0000000000c1', 'x', current_date, 100, 12)$$, 'row-level security');
+select pg_temp.eq('staff and managers cannot see assets', pg_temp.value_as('00000000-0000-0000-0000-0000000000a2', 'select count(*)::text from fixed_assets'), '0');
+select pg_temp.refused('a residual value as big as the cost', '00000000-0000-0000-0000-0000000000a1', $$insert into fixed_assets (store_id, name, acquired_on, cost, residual_value, useful_life_months) values ('00000000-0000-0000-0000-0000000000c1', 'x', current_date, 100, 100, 12)$$, 'check constraint');
+select pg_temp.refused('a useful life of 0 months', '00000000-0000-0000-0000-0000000000a1', $$insert into fixed_assets (store_id, name, acquired_on, cost, useful_life_months) values ('00000000-0000-0000-0000-0000000000c1', 'x', current_date, 100, 0)$$, 'check constraint');
+select pg_temp.refused('sold before it was bought', '00000000-0000-0000-0000-0000000000a1', $$update fixed_assets set disposed_on = '2025-12-31' where name = 'Filling machine'$$, 'check constraint');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', $$update fixed_assets set disposed_on = '2026-11-20', disposal_amount = 2500000, disposal_to = 'cash' where name = 'Filling machine'$$);
+select pg_temp.eq('the owner records the sale', (select disposed_on || ' ' || round(disposal_amount) || ' ' || disposal_to from fixed_assets), '2026-11-20 2500000 cash');
+
+\echo '== Online store: what a visitor (not signed in) can see and do'
+
+-- A visitor is the anon role with no user id, like someone opening the shop's link.
+create function pg_temp.visitor_value(query text) returns text language plpgsql as $f$
+declare
+  result text;
+begin
+  perform set_config('request.jwt.claim.sub', '', true);
+  execute 'set local role anon';
+  execute query into result;
+  execute 'reset role';
+  return result;
+end
+$f$;
+
+create function pg_temp.visitor_refused(label text, statement text, pattern text) returns void language plpgsql as $f$
+begin
+  begin
+    perform set_config('request.jwt.claim.sub', '', true);
+    execute 'set local role anon';
+    execute statement;
+    raise exception 'NO_ERROR_RAISED';
+  exception when others then
+    if sqlerrm = 'NO_ERROR_RAISED' then
+      raise exception 'FAIL %: it was allowed, expected an error like "%"', label, pattern;
+    end if;
+    if sqlerrm !~* pattern then
+      raise exception 'FAIL %: got "%", expected an error like "%"', label, sqlerrm, pattern;
+    end if;
+  end;
+  raise notice 'ok   % (refused: %)', label, pattern;
+end
+$f$;
+
+select pg_temp.eq('phone numbers written three ways become one', (select string_agg(normalize_phone(raw), ' ') from unnest(array['0812-3456-7890', '+62 812 3456 7890', '812 3456 7890']) raw), '6281234567890 6281234567890 6281234567890');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a2', $$insert into online_store_settings (store_id, enabled, slug, display_name, whatsapp, instructions) values ('00000000-0000-0000-0000-0000000000c1', true, 'vinoux', 'Vinoux', '0812 1111 2222', 'Transfer to BCA 123')$$);
+select pg_temp.refused('an address with spaces and capitals', '00000000-0000-0000-0000-0000000000a2', $$update online_store_settings set slug = 'Vinoux Shop!'$$, 'check constraint');
+select pg_temp.refused('staff changing the online store', '00000000-0000-0000-0000-0000000000a3', $$insert into online_store_settings (store_id, slug) values ('00000000-0000-0000-0000-0000000000c2', 'sneaky')$$, 'row-level security');
+-- Stock now: Amber 10 in all, 8 at the main shop; Cedar 12, 9 at the main shop. Amber has the 20% Payday promo.
+select pg_temp.eq('the storefront lists both products, Amber at its promo price', pg_temp.visitor_value($$select string_agg((p->>'name') || ' ' || round((p->>'unit_price')::numeric) || ' ' || (p->>'promo_name') || ' ' || (p->>'available'), ', ') from jsonb_array_elements(get_storefront('vinoux')->'products') p$$), 'Amber 240000 Payday 8, Cedar 200000  9');
+select pg_temp.eq('the shop''s name and tax come along', pg_temp.visitor_value($$select (get_storefront(' Vinoux ')->>'name') || ' ' || (get_storefront('vinoux')->>'tax_pct')$$), 'Vinoux 10.00');
+select pg_temp.eq('an address no shop has: nothing', pg_temp.visitor_value($$select coalesce(get_storefront('nobody')::text, 'none')$$), 'none');
+select pg_temp.eq('a visitor sees no products, orders or customers directly', pg_temp.visitor_value($$select (select count(*) from products) || ' ' || (select count(*) from online_orders) || ' ' || (select count(*) from customers)$$), '0 0 0');
+
+select pg_temp.eq('a visitor orders 2 Amber + 1 Cedar for pickup', pg_temp.visitor_value($$select place_online_order('vinoux', '00000000-0000-0000-0000-000000000a01', 'Rina', '0812-3456-7890', 'pickup', '', 'Gift wrap please', '[{"product_id":"00000000-0000-0000-0000-0000000000d1","quantity":2},{"product_id":"00000000-0000-0000-0000-0000000000d2","quantity":1}]')$$), 'WEB-0001');
+select pg_temp.eq('sent twice: one order', pg_temp.visitor_value($$select place_online_order('vinoux', '00000000-0000-0000-0000-000000000a01', 'Rina', '0812-3456-7890', 'pickup', '', '', '[{"product_id":"00000000-0000-0000-0000-0000000000d1","quantity":2}]')$$) || ' ' || (select count(*) from online_orders), 'WEB-0001 1');
+select pg_temp.eq('prices are the shop''s (2 x 240.000 + 200.000), the phone is stored with 62', (select round(items_total) || ' ' || customer_phone || ' ' || status from online_orders where number = 'WEB-0001'), '680000 6281234567890 new');
+select pg_temp.visitor_refused('ordering more than the main shop has', $$select place_online_order('vinoux', gen_random_uuid(), 'Rina', '081234567890', 'pickup', '', '', '[{"product_id":"00000000-0000-0000-0000-0000000000d1","quantity":9}]')$$, 'Only 8 of Amber left');
+select pg_temp.visitor_refused('delivery without an address', $$select place_online_order('vinoux', gen_random_uuid(), 'Rina', '081234567890', 'delivery', '', '', '[{"product_id":"00000000-0000-0000-0000-0000000000d1","quantity":1}]')$$, 'delivery address');
+select pg_temp.visitor_refused('a phone number too short', $$select place_online_order('vinoux', gen_random_uuid(), 'Rina', '123', 'pickup', '', '', '[{"product_id":"00000000-0000-0000-0000-0000000000d1","quantity":1}]')$$, 'WhatsApp number');
+select pg_temp.visitor_refused('an empty basket', $$select place_online_order('vinoux', gen_random_uuid(), 'Rina', '081234567890', 'pickup', '', '', '[]')$$, 'basket is empty');
+select pg_temp.visitor_refused('another business''s product', $$select place_online_order('vinoux', gen_random_uuid(), 'Rina', '081234567890', 'pickup', '', '', '[{"product_id":"00000000-0000-0000-0000-0000000000d9","quantity":1}]')$$, 'no longer sold online');
+select pg_temp.eq('the visitor can read their order, without the phone being sent back', pg_temp.visitor_value($$select (o->>'number') || ' ' || (o->>'status') || ' ' || jsonb_array_length(o->'items') || ' ' || (o ? 'customer_phone') from get_online_order('00000000-0000-0000-0000-000000000a01') o$$), 'WEB-0001 new 2 false');
+select pg_temp.visitor_refused('a visitor accepting an order', $$select accept_online_order('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-000000000a01', true)$$, 'not a member');
+
+\echo '== Online store: the shop handles the orders'
+
+select pg_temp.eq('staff see the order', pg_temp.value_as('00000000-0000-0000-0000-0000000000a3', 'select count(*)::text from online_orders'), '1');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a3', $$select accept_online_order('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-000000000a01', true, 'transfer')$$);
+select pg_temp.eq('accepted: a paid sale of 680.000 + 10% tax, to a new customer Rina', (select o.status || ' ' || round(s.total) || ' ' || round(s.paid_amount) || ' ' || s.note || ' ' || c.name || ' ' || c.phone from online_orders o join sales s on s.id = o.sale_id join customers c on c.id = o.customer_id where o.number = 'WEB-0001'), 'accepted 748000 748000 Online order WEB-0001 Rina 6281234567890');
+select pg_temp.eq('stock leaves the main shop: Amber 10 -> 8 (main 6), Cedar 12 -> 11 (main 8)', (select string_agg(quantity || '/' || main_stock(store_id, product_id), ' ' order by product_id) from inventory where store_id = '00000000-0000-0000-0000-0000000000c1'), '8/6 11/8');
+select pg_temp.eq('Rina earns points on what she spent (680.000 / 10.000)', (select points::text from customers where name = 'Rina'), '68');
+select pg_temp.refused('accepting it twice', '00000000-0000-0000-0000-0000000000a3', $$select accept_online_order('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-000000000a01', true)$$, 'already been accepted');
+select pg_temp.eq('a second order from +62 812...: delivery', pg_temp.visitor_value($$select place_online_order('vinoux', '00000000-0000-0000-0000-000000000a02', 'Rina', '+62 812 3456 7890', 'delivery', 'Jl. Kemang Raya 10, Jakarta', '', '[{"product_id":"00000000-0000-0000-0000-0000000000d2","quantity":1}]')$$), 'WEB-0002');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a3', $$select set_online_order_status('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-000000000a02', 'cancelled', 'Out of the 50 ml size')$$);
+select pg_temp.eq('turned down, with the reason the visitor sees', pg_temp.visitor_value($$select (o->>'status') || ': ' || (o->>'cancel_reason') from get_online_order('00000000-0000-0000-0000-000000000a02') o$$), 'cancelled: Out of the 50 ml size');
+select pg_temp.refused('completing a cancelled order', '00000000-0000-0000-0000-0000000000a3', $$select set_online_order_status('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-000000000a02', 'completed')$$, 'cannot become');
+select pg_temp.eq('a third order, 1 Cedar', pg_temp.visitor_value($$select place_online_order('vinoux', '00000000-0000-0000-0000-000000000a03', 'Rina W.', '081234567890', 'pickup', '', '', '[{"product_id":"00000000-0000-0000-0000-0000000000d2","quantity":1}]')$$), 'WEB-0003');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a3', $$select accept_online_order('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-000000000a03', false)$$);
+select pg_temp.eq('pay later goes to the same customer (found by phone), owed 220.000, points 68 + 20', (select (select count(*) from customers where phone = '6281234567890') || ' ' || round(s.total - s.paid_amount) || ' ' || c.points from online_orders o join sales s on s.id = o.sale_id join customers c on c.id = o.customer_id where o.number = 'WEB-0003'), '1 220000 88');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a3', $$select set_online_order_status('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-000000000a01', 'completed')$$);
+select pg_temp.eq('picked up: completed', (select status from online_orders where number = 'WEB-0001'), 'completed');
+
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a2', $$update products set sell_online = false where id = '00000000-0000-0000-0000-0000000000d2'$$);
+select pg_temp.eq('a product taken off the online store is not listed', pg_temp.visitor_value($$select jsonb_array_length(get_storefront('vinoux')->'products')::text$$), '1');
+select pg_temp.visitor_refused('ordering a product taken off the store', $$select place_online_order('vinoux', gen_random_uuid(), 'Budi', '089911112222', 'pickup', '', '', '[{"product_id":"00000000-0000-0000-0000-0000000000d2","quantity":1}]')$$, 'no longer sold online');
+select pg_temp.visitor_value($$select place_online_order('vinoux', gen_random_uuid(), 'Budi', '089911112222', 'pickup', '', '', '[{"product_id":"00000000-0000-0000-0000-0000000000d1","quantity":1}]')$$) from generate_series(1, 5);
+select pg_temp.visitor_refused('a sixth order waiting from the same number', $$select place_online_order('vinoux', gen_random_uuid(), 'Budi', '089911112222', 'pickup', '', '', '[{"product_id":"00000000-0000-0000-0000-0000000000d1","quantity":1}]')$$, 'already have 5 orders waiting');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a2', $$update online_store_settings set enabled = false$$);
+select pg_temp.eq('switched off: the page shows nothing', pg_temp.visitor_value($$select coalesce(get_storefront('vinoux')::text, 'none')$$), 'none');
+select pg_temp.visitor_refused('ordering while switched off', $$select place_online_order('vinoux', gen_random_uuid(), 'Ani', '081377778888', 'pickup', '', '', '[{"product_id":"00000000-0000-0000-0000-0000000000d1","quantity":1}]')$$, 'not taking online orders');
+
 \echo '== All checks passed'

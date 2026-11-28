@@ -39,6 +39,7 @@ const navGroups: NavGroup[] = [
       { href: "/analytics", label: ["Analytics", "Analitik"], icon: <Icon><path d="M4 20V10M10 20V4M16 20v-7M21 20H3" /></Icon> },
       { href: "/reports", label: ["Reports", "Laporan"], roles: MANAGERS, icon: <Icon><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5M10 13h6M10 17h6" /></Icon> },
       { href: "/accounting", label: ["Accounting", "Akuntansi"], roles: ["owner"], icon: <Icon><path d="M5 5a2 2 0 0 1 2-2h12v15H7a2 2 0 0 0-2 2z" /><path d="M5 20a2 2 0 0 0 2 1h12v-3M9 8h6M9 12h4" /></Icon> },
+      { href: "/assets", label: ["Fixed assets", "Aset tetap"], roles: ["owner"], icon: <Icon><rect height="11" rx="1.5" width="18" x="3" y="6" /><path d="M7 17v3M17 17v3M3 11h18M9 6V4h6v2" /></Icon> },
       { href: "/expenses", label: ["Expenses", "Biaya"], roles: MANAGERS, icon: <Icon><rect height="14" rx="2.5" width="18" x="3" y="6" /><path d="M3 10h18M7 15h4" /></Icon> },
       { href: "/debts", label: ["Debts", "Utang piutang"], roles: MANAGERS, icon: <Icon><path d="M7 7h11l-3-3M17 17H6l3 3" /></Icon> },
       { href: "/capital", label: ["Owner's capital", "Modal usaha"], roles: ["owner"], icon: <Icon><path d="M12 3v18M16 7.5c0-1.6-1.8-2.5-4-2.5s-4 .9-4 2.6c0 3.9 8 2 8 5.9 0 1.7-1.8 2.5-4 2.5s-4-.9-4-2.5" /></Icon> },
@@ -50,6 +51,8 @@ const navGroups: NavGroup[] = [
       { href: "/pos", label: ["Point of sale", "Kasir"], icon: <Icon><path d="M3 5h2l2.2 10.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2" /><circle cx="9.5" cy="19.5" r="1.2" /><circle cx="17" cy="19.5" r="1.2" /></Icon> },
       { href: "/shifts", label: ["Shifts", "Shift kasir"], icon: <Icon><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></Icon> },
       { href: "/sales", label: ["Sales", "Penjualan"], icon: <Icon><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" /><path d="M9 8h6M9 12h6" /></Icon> },
+      { href: "/orders", label: ["Online orders", "Pesanan online"], icon: <Icon><path d="M5 8h14l-1.2 12H6.2z" /><path d="M9 8a3 3 0 0 1 6 0" /></Icon> },
+      { href: "/online-store", label: ["Online store", "Toko online"], roles: MANAGERS, icon: <Icon><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></Icon> },
       { href: "/invoices", label: ["Invoices", "Invoice"], roles: MANAGERS, icon: <Icon><rect height="18" rx="2" width="14" x="5" y="3" /><path d="M9 8h6M9 12h6M9 16h3" /></Icon> },
       { href: "/customers", label: ["Customers", "Pelanggan"], roles: MANAGERS, icon: <Icon><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></Icon> },
       { href: "/tiers", label: ["Customer tiers", "Tier pelanggan"], roles: MANAGERS, icon: <Icon><path d="M12 3 4 7l8 4 8-4z" /><path d="m4 12 8 4 8-4M4 17l8 4 8-4" /></Icon> },
@@ -92,7 +95,8 @@ const navGroups: NavGroup[] = [
   },
 ];
 
-const HIDDEN_ON = ["/login"];
+// Pages without the app's menu: the login screen, and the public online store customers see.
+const HIDDEN_ON = ["/login", "/shop"];
 
 function isCurrent(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);

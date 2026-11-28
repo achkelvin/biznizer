@@ -20,9 +20,11 @@ import type { InventoryMovement } from "@/lib/inventory/repository";
 import { documentTotals, type DocumentKind, type Invoice, type InvoiceInput, type InvoiceLine, type InvoiceView, type QuoteStatus } from "@/lib/invoices/repository";
 import { sortLines, type StockCount, type StockCountLine } from "@/lib/stock-counts/repository";
 import type { PriceLevel } from "@/lib/price-lists/repository";
-import { DEFAULT_STAMPS, stampsEarned, type ProductPromo, type PromoInput, type StampSettings } from "@/lib/promos/repository";
+import { bestPromo, DEFAULT_STAMPS, promoPrice, stampsEarned, type ProductPromo, type PromoInput, type StampSettings } from "@/lib/promos/repository";
+import { normalizePhone, onlineTotals, type OnlineListing, type OnlineOrder, type OnlineOrderLine, type OnlineStoreSettings, type OrderInput, type PublicOrder, type Storefront } from "@/lib/online-store/repository";
 import { commissionFor, type Partner, type PartnerInput, type PartnerPayout, type PartnerSale, type PayoutInput } from "@/lib/partners/repository";
 import { lineLeft, type Consignment, type ConsignmentInput, type LineQuantity } from "@/lib/consignment/repository";
+import type { AssetInput, DisposalAccount, FixedAsset } from "@/lib/assets/repository";
 import { MAIN_SHOP, type Location, type LocationInput, type LocationStockRow, type StockTransfer, type TransferInput } from "@/lib/locations/repository";
 import type { AccountingSources, ManualEntry } from "@/lib/accounting/journal";
 import { DEFAULT_PAY, type Attendance, type AttendanceInput, type Staff, type StaffInput, type StaffPay } from "@/lib/staff/repository";
@@ -1054,7 +1056,7 @@ export async function demoDeleteTier(tierId: string) {
 export async function demoGetAccountingSources(): Promise<AccountingSources> {
   await seedProducts();
   await seedMaterials();
-  const [sales, payments, expenses, materialMovements, payables, payablePayments, capital, inventoryMovements, products, manualEntries] = await Promise.all([
+  const [sales, payments, expenses, materialMovements, payables, payablePayments, capital, inventoryMovements, products, manualEntries, assets] = await Promise.all([
     db.demoSales.toArray(),
     db.demoPayments.toArray(),
     db.demoExpenses.toArray(),
@@ -1065,8 +1067,9 @@ export async function demoGetAccountingSources(): Promise<AccountingSources> {
     db.demoMovements.toArray(),
     db.demoProducts.toArray(),
     db.demoJournal.toArray(),
+    db.demoAssets.toArray(),
   ]);
-  return { sales, payments, expenses, materialMovements, payables, payablePayments, capital, inventoryMovements, productCosts: Object.fromEntries(products.map((product) => [product.id, product.cost ?? 0])), manualEntries };
+  return { sales, payments, expenses, materialMovements, payables, payablePayments, capital, inventoryMovements, productCosts: Object.fromEntries(products.map((product) => [product.id, product.cost ?? 0])), manualEntries, assets };
 }
 
 export async function demoGetJournalEntries(): Promise<ManualEntry[]> {
@@ -1569,5 +1572,201 @@ export async function demoUndoTransfer(transferId: string) {
       if (transfer.fromLocationId) await setLocationQuantity(transfer.fromLocationId, product.id, (await locationQuantity(transfer.fromLocationId, product.id)) + line.quantity);
     }
     await db.demoTransfers.delete(transfer.id);
+  });
+}
+
+// ---------- Fixed assets ----------
+
+export async function demoGetAssets(): Promise<FixedAsset[]> {
+  const rows = await db.demoAssets.toArray();
+  return rows.sort((left, right) => right.acquiredOn.localeCompare(left.acquiredOn) || right.createdAt.localeCompare(left.createdAt));
+}
+
+export async function demoCreateAsset(input: AssetInput) {
+  await db.demoAssets.put({ id: crypto.randomUUID(), ...input, disposedOn: null, disposalAmount: 0, disposalTo: "cash", createdAt: new Date().toISOString() });
+}
+
+/** Same check as the fixed_assets table in Supabase: a sale cannot come before the purchase. */
+export async function demoUpdateAsset(assetId: string, input: AssetInput) {
+  await db.transaction("rw", db.demoAssets, async () => {
+    const asset = await db.demoAssets.get(assetId);
+    if (!asset) throw new Error("Asset not found.");
+    if (asset.disposedOn && asset.disposedOn < input.acquiredOn) throw new Error("It was sold before that day. Take the sale back first, or choose an earlier day.");
+    await db.demoAssets.put({ ...asset, ...input });
+  });
+}
+
+export async function demoDeleteAsset(assetId: string) {
+  await db.demoAssets.delete(assetId);
+}
+
+export async function demoSetAssetDisposal(assetId: string, disposal: { disposedOn: string; amount: number; to: DisposalAccount } | null) {
+  await db.transaction("rw", db.demoAssets, async () => {
+    const asset = await db.demoAssets.get(assetId);
+    if (!asset) throw new Error("Asset not found.");
+    if (disposal && disposal.disposedOn < asset.acquiredOn) throw new Error("It cannot go before the day it was bought.");
+    await db.demoAssets.put({ ...asset, disposedOn: disposal?.disposedOn ?? null, disposalAmount: disposal?.amount ?? 0, disposalTo: disposal?.to ?? "cash" });
+  });
+}
+
+// ---------- Online store ----------
+
+async function readOnlineSettings(): Promise<OnlineStoreSettings | null> {
+  const row = await db.demoOnlineSettings.get("online");
+  if (!row) return null;
+  return { enabled: row.enabled, slug: row.slug, displayName: row.displayName, tagline: row.tagline, whatsapp: row.whatsapp, pickup: row.pickup, delivery: row.delivery, instructions: row.instructions };
+}
+
+/** The switched-on store at this address, as get_storefront() finds it in Supabase. */
+async function openStoreAt(slug: string) {
+  const settings = await readOnlineSettings();
+  return settings && settings.enabled && settings.slug === slug.trim().toLowerCase() ? settings : null;
+}
+
+const DEMO_SHOP_NAME = "Biznizer demo shop";
+
+export async function demoGetOnlineSettings(): Promise<OnlineStoreSettings | null> {
+  return readOnlineSettings();
+}
+
+export async function demoSaveOnlineSettings(settings: OnlineStoreSettings) {
+  await db.demoOnlineSettings.put({ id: "online", ...settings });
+}
+
+export async function demoGetOnlineListings(): Promise<OnlineListing[]> {
+  return (await db.demoOnlineListings.toArray()).map((row) => ({ productId: row.id, sellOnline: row.sellOnline, description: row.description }));
+}
+
+export async function demoSaveOnlineListing(listing: OnlineListing) {
+  await db.demoOnlineListings.put({ id: listing.productId, sellOnline: listing.sellOnline, description: listing.description });
+}
+
+/** Same as get_storefront() and online_price() in Supabase: products put online, at the best running promo. */
+export async function demoGetStorefront(slug: string): Promise<Storefront | null> {
+  await seedProducts();
+  const settings = await openStoreAt(slug);
+  if (!settings) return null;
+  const [products, listings, promos, storeSettings] = await Promise.all([db.demoProducts.toArray(), db.demoOnlineListings.toArray(), db.demoPromos.toArray(), demoGetStoreSettings()]);
+  const listingById = new Map(listings.map((row) => [row.id, row]));
+  const today = localDateKey(new Date());
+  const rows: Storefront["products"] = [];
+  for (const product of products) {
+    const listing = listingById.get(product.id);
+    if (listing && !listing.sellOnline) continue;
+    const promo = bestPromo(promos, product.id, product.price, today);
+    rows.push({
+      id: product.id,
+      name: product.name,
+      category: product.category || null,
+      description: listing?.description ?? "",
+      price: product.price,
+      unitPrice: promo ? promoPrice(product.price, promo) : product.price,
+      promoName: promo?.name ?? "",
+      available: Math.min(Math.max(await mainStock(product), 0), 20),
+    });
+  }
+  rows.sort((left, right) => (left.category ?? "￿").localeCompare(right.category ?? "￿") || left.name.localeCompare(right.name));
+  return { name: settings.displayName || DEMO_SHOP_NAME, tagline: settings.tagline, whatsapp: settings.whatsapp, pickup: settings.pickup, delivery: settings.delivery, instructions: settings.instructions, taxPct: storeSettings.taxPct, roundingStep: storeSettings.roundingStep, products: rows };
+}
+
+/** Same rules as place_online_order() in Supabase. */
+export async function demoPlaceOnlineOrder(slug: string, orderId: string, input: OrderInput): Promise<string> {
+  return db.transaction("rw", [db.demoOnlineOrders, db.demoOnlineSettings, db.demoOnlineListings, db.demoProducts, db.demoPromos, db.demoLocationStock], async () => {
+    const settings = await openStoreAt(slug);
+    if (!settings) throw new Error("This shop is not taking online orders.");
+    const existing = await db.demoOnlineOrders.get(orderId);
+    if (existing) return existing.number;
+    if (input.fulfilment === "pickup" && !settings.pickup) throw new Error("This shop does not offer pickup.");
+    if (input.fulfilment === "delivery" && !settings.delivery) throw new Error("This shop does not deliver.");
+    if (input.items.length > 30) throw new Error("An order can have at most 30 different products.");
+    const phone = normalizePhone(input.phone);
+    const orders = await db.demoOnlineOrders.toArray();
+    if (orders.filter((order) => order.customerPhone === phone && order.status === "new").length >= 5) throw new Error("You already have 5 orders waiting. Please wait for the shop to reply.");
+
+    const promos = await db.demoPromos.toArray();
+    const today = localDateKey(new Date());
+    const items: OnlineOrderLine[] = [];
+    for (const item of input.items) {
+      if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 99) throw new Error("Each quantity must be 1 to 99.");
+      const product = await db.demoProducts.get(item.productId);
+      const listing = await db.demoOnlineListings.get(item.productId);
+      if (!product || (listing && !listing.sellOnline)) throw new Error("A product in your basket is no longer sold online.");
+      if (items.some((line) => line.productId === product.id)) throw new Error(`${product.name} is in the basket twice.`);
+      const left = await mainStock(product);
+      if (left < item.quantity) throw new Error(`Only ${Math.max(left, 0)} of ${product.name} left.`);
+      const promo = bestPromo(promos, product.id, product.price, today);
+      items.push({ productId: product.id, productName: product.name, quantity: item.quantity, unitPrice: promo ? promoPrice(product.price, promo) : product.price, promoName: promo?.name ?? "" });
+    }
+    const highest = orders.reduce((max, order) => Math.max(max, Number(order.number.replace(/\D/g, "")) || 0), 0);
+    const number = `WEB-${String(highest + 1).padStart(4, "0")}`;
+    await db.demoOnlineOrders.put({
+      id: orderId, number, status: "new", customerName: input.name, customerPhone: phone, fulfilment: input.fulfilment, address: input.address, note: input.note,
+      itemsTotal: items.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0), customerId: null, saleId: null, cancelReason: "",
+      createdAt: new Date().toISOString(), acceptedAt: null, completedAt: null, cancelledAt: null, items,
+    });
+    return number;
+  });
+}
+
+/** Same as get_online_order() in Supabase: no phone or address. */
+export async function demoGetPublicOrder(orderId: string): Promise<PublicOrder | null> {
+  const order = await db.demoOnlineOrders.get(orderId);
+  if (!order) return null;
+  const [settings, storeSettings] = await Promise.all([readOnlineSettings(), demoGetStoreSettings()]);
+  return {
+    number: order.number, status: order.status, customerName: order.customerName, fulfilment: order.fulfilment, itemsTotal: order.itemsTotal, cancelReason: order.cancelReason, createdAt: order.createdAt,
+    shopName: settings?.displayName || DEMO_SHOP_NAME, slug: settings?.slug ?? "", whatsapp: settings?.whatsapp ?? "", instructions: settings?.instructions ?? "",
+    taxPct: storeSettings.taxPct, roundingStep: storeSettings.roundingStep,
+    items: order.items.map((line) => ({ name: line.productName, quantity: line.quantity, unitPrice: line.unitPrice, promoName: line.promoName })),
+  };
+}
+
+export async function demoGetOnlineOrders(): Promise<OnlineOrder[]> {
+  return (await db.demoOnlineOrders.orderBy("createdAt").reverse().limit(200).toArray());
+}
+
+/** Same as accept_online_order() in Supabase: the customer found by phone (or added), then a normal sale. */
+export async function demoAcceptOnlineOrder(orderId: string, paid: boolean, method: PaymentMethod): Promise<string> {
+  // Covers every table demoRecordSale uses, so the sale and the order change together.
+  return db.transaction("rw", [db.demoOnlineOrders, db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoStampSettings, db.demoVouchers, db.demoShifts, db.demoPayments, db.demoPartners, db.demoConsignments, db.demoLocations, db.demoLocationStock, db.demoStoreSettings], async () => {
+    const order = await db.demoOnlineOrders.get(orderId);
+    if (!order) throw new Error("Order not found.");
+    if (order.status !== "new") throw new Error(`Order ${order.number} has already been ${order.status}.`);
+    let customer = (await db.demoCustomers.toArray()).find((row) => normalizePhone(row.phone) === order.customerPhone);
+    if (!customer) {
+      customer = { id: crypto.randomUUID(), name: order.customerName, phone: order.customerPhone, notes: `Added from online order ${order.number}`, discountPct: 0, tierId: null, points: 0, stamps: 0 };
+      await db.demoCustomers.put(customer);
+    }
+    const { taxPct, roundingStep } = await demoGetStoreSettings();
+    const lines = order.items.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
+    const totals = onlineTotals(lines, taxPct, roundingStep);
+    const saleId = crypto.randomUUID();
+    await demoRecordSale({
+      saleId,
+      total: totals.total,
+      paymentMethod: method,
+      items: order.items.map((line) => ({ productId: line.productId ?? "", quantity: line.quantity, unitPrice: line.unitPrice })),
+      customerId: customer.id,
+      discount: 0,
+      note: `Online order ${order.number}`,
+      tax: totals.tax,
+      rounding: totals.rounding,
+      paid,
+      dueOn: null,
+    });
+    await db.demoOnlineOrders.put({ ...order, status: "accepted", saleId, customerId: customer.id, acceptedAt: new Date().toISOString() });
+    return saleId;
+  });
+}
+
+/** Same as set_online_order_status() in Supabase. */
+export async function demoSetOnlineOrderStatus(orderId: string, status: "completed" | "cancelled", reason: string) {
+  await db.transaction("rw", db.demoOnlineOrders, async () => {
+    const order = await db.demoOnlineOrders.get(orderId);
+    if (!order) throw new Error("Order not found.");
+    const now = new Date().toISOString();
+    if (status === "completed" && order.status === "accepted") await db.demoOnlineOrders.put({ ...order, status, completedAt: now });
+    else if (status === "cancelled" && order.status === "new") await db.demoOnlineOrders.put({ ...order, status, cancelledAt: now, cancelReason: reason.slice(0, 300) });
+    else throw new Error(`Order ${order.number} is ${order.status}: it cannot become ${status}.`);
   });
 }

@@ -37,7 +37,10 @@ export default function LoginPage() {
       return;
     }
 
-    const nextPath = new URLSearchParams(window.location.search).get("next") || "/pos";
+    // Only go back to a page on this site: a path with one leading "/", never "//" or "/\",
+    // which browsers read as another site.
+    const requested = new URLSearchParams(window.location.search).get("next") ?? "";
+    const nextPath = /^\/(?![/\\])/.test(requested) ? requested : "/pos";
     router.replace(nextPath);
     router.refresh();
   }

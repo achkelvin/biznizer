@@ -135,8 +135,8 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | --- | --- | --- |
 | `layout.tsx` | every page | The outer shell. Loads fonts and global styles, and wraps every page in `LocaleProvider` (language and currency) and `AppShell` (the sidebar) |
 | `globals.css` | every page | Colours, the page background, and the reusable "glass" classes (see below) |
-| `page.tsx` | `/` | Dashboard: four stat cards, recent sales, quick links |
-| `login/page.tsx` | `/login` | Sign in or create an account with Supabase |
+| `page.tsx` | `/` | Dashboard: four stat cards, recent sales, quick links (Catalog, Inventory and Production only for managers and owners) |
+| `login/page.tsx` | `/login` | Sign in or create an account with Supabase. Afterwards it goes back to the page in `?next=`, but only a path on this site (one leading `/`); anything else goes to `/pos` |
 | `pos/page.tsx` | `/pos` | The till. Add products (with + / − and a stock limit) or whole bundles, pick a customer (or add one with +), choose a payment method, record the sale. A member's discount comes off the total. Choosing a customer applies their tier: its discount and its price list (the **Prices** picker, which can also be changed by hand). If offline, the sale is queued and sent later |
 | `customers/page.tsx` | `/customers` | Customers with phone, notes, tier, own discount % and points balance, plus visits, total spent and last visit worked out from sales. A customer who has spent enough for a higher tier gets a **Move up** button. Search, add, edit, delete. The Loyalty points card sets how points are earned and what they are worth |
 | `tiers/page.tsx` | `/tiers` | Customer tiers: name, discount %, price list, spend to reach, on/off, and how many customers are in each. Add, edit, delete |
@@ -149,6 +149,7 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `consignment/page.tsx` | `/consignment` | Managers and owners. Goods left with a partner shop to sell (stock out; record what sold as a sale to them, and what came back) and a supplier's goods left with us (stock in; record what sold as a bill to them, and what goes back) |
 | `shifts/page.tsx` | `/shifts` | Open a shift with the cash in the drawer, record cash in or out, close it by counting. Shows a recap (sales, money by payment method, discounts, tax, unpaid) and past shifts with any cash missing or extra |
 | `debts/page.tsx` | `/debts` | Two tabs: customers who still owe for "pay later" sales, and supplier bills not paid yet. Record payments against either, and add supplier bills |
+| `assets/page.tsx` | `/assets` | Owner only. The fixed asset register: add (cost, value at the end, useful life with the Indonesian tax groups as presets, straight line or declining balance, paid from cash, bank, the owner or opening balances), edit, sell or write off (with the gain or loss), take a sale back, delete, and a year-by-year depreciation schedule |
 | `capital/page.tsx` | `/capital` | Owner only: the owner's own money put in or taken out, with the balance |
 | `settings/page.tsx` | `/settings` | Tax (PPN) added to each sale, rounding of totals, the receipt footer, and for invoices: the business details printed at the top, the default payment details and the default days to pay |
 | `bundles/page.tsx` | `/bundles` | Bundles: a name, a price and the products inside. Shows how much the customer saves; Hide keeps a bundle but takes it off the POS |
@@ -158,6 +159,10 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `stock-count/[countId]/page.tsx` | `/stock-count/<id>` | One count sheet: type what is on each shelf (or **Same** when it matches), see the difference and its value at cost, save as you go, then **Finish count** to set the stock. Filters for items not counted yet and items that differ |
 | `sales/page.tsx` | `/sales` | Sales list with totals for today or the last 50 |
 | `sales/[saleId]/page.tsx` | `/sales/<id>` | One receipt, with member discount, points used and points earned. **Print receipt** prints just the receipt; the WhatsApp button opens WhatsApp with the receipt as a message, addressed to the customer's number when there is one. `[saleId]` in the folder name means "any value here", read with `use(params)` |
+| `orders/page.tsx` | `/orders` | Everyone on the team. Orders from the online store: waiting, confirmed, done and turned down. Confirm as paid (choose how) or pay later, turn down with a reason the customer sees, mark picked up or delivered, WhatsApp the customer with a ready-made message, open the sale. Looks again every 30 seconds |
+| `online-store/page.tsx` | `/online-store` | Managers and owners. Switch the online store on or off; its address, name, tagline, WhatsApp number, pickup and/or delivery, and checkout instructions; the link to open, copy or share; which products are on it and their description there |
+| `shop/[slug]/page.tsx` | `/shop/<address>` | Public: no login and no sidebar. The page customers order from (section 20) |
+| `shop/[slug]/order/[orderId]/page.tsx` | `/shop/<address>/order/<id>` | Public. One order's progress for the customer, with a WhatsApp button to the shop. Looks again every 20 seconds |
 | `invoices/page.tsx` | `/invoices` | Invoices and quotes: what is still to collect, what is overdue, open quotes, and the list with filters and search |
 | `invoices/new/page.tsx`, `invoices/[invoiceId]/edit/page.tsx` | `/invoices/new`, `/invoices/<id>/edit` | Both show `invoice-editor.tsx`: customer, dates, product lines at any price, discount, notes, with the total worked out as you type. `?kind=quote` starts a quote |
 | `invoices/[invoiceId]/page.tsx` | `/invoices/<id>` | The printable document, with what can be done next: issue, record a payment, mark a quote sent / accepted / declined, turn a quote into an invoice, edit, delete, print or save as PDF, send on WhatsApp |
@@ -196,7 +201,7 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 
 | File | Use |
 | --- | --- |
-| `app-sidebar.tsx` | The sidebar and the phone menu. Exports `AppShell`. **To add a page to the menu, add one entry to the `navGroups` list.** Each entry can have `roles` to limit who sees it. Hidden on `/login` |
+| `app-sidebar.tsx` | The sidebar and the phone menu. Exports `AppShell`. **To add a page to the menu, add one entry to the `navGroups` list.** Each entry can have `roles` to limit who sees it. Hidden on `/login` and the public `/shop` pages (`HIDDEN_ON`) |
 | `top-nav.tsx` | `AppNav`: the sticky header at the top of each page (title, subtitle, optional status on the right) |
 | `locale-controls.tsx` | `LanguageSwitch` (language icon plus a flag button per language, also on the login page) and `LocaleControls` (language plus the $ / Rp currency switch, in the sidebar) |
 | `flags.tsx` | The UK and Indonesia flags, drawn as SVG because Windows does not show flag emoji |
@@ -217,8 +222,8 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `supabase/client.ts` | `createClient()` for code running in the browser |
 | `supabase/server.ts` | `createClient()` for code running on the server (reads login cookies). Not used by any page yet |
 | `supabase/auth.ts` | `getCurrentUserRole()`, `getTeamMembers()`, `setTeamMemberRole()` (adds a member or changes their role), `removeTeamMember()` |
-| `supabase/proxy.ts` | `updateSession()`: runs on the server before a page loads. Sends signed-out visitors to `/login` and blocks pages your role cannot use |
-| `src/proxy.ts` | Tells Next.js to run `updateSession` and for which URLs (`matcher`). Today the list is only `/pos`, `/catalog` and `/login`, so the other pages are protected by the database rules and the page's own role check, not by this file. In this Next.js version the file is called `proxy`; older versions called it `middleware` |
+| `supabase/proxy.ts` | `updateSession()`: runs on the server before a page loads. Sends signed-out visitors to `/login` and blocks pages your role cannot use (`roleCanAccess`, sending them to `/pos?access=restricted`). The public online shop (`isPublicPath`: `/shop` and below) is let through without a login |
+| `src/proxy.ts` | Tells Next.js to run `updateSession` and for which URLs (`matcher`): every page, leaving out only Next's own build files (`/_next/static`, `/_next/image`) and the favicon. A file added to `public/` also goes through it, so a signed-out visitor is sent to `/login` instead of getting it; add its name to the matcher's list if the login page or the shop needs it. In this Next.js version the file is called `proxy`; older versions called it `middleware` |
 
 **Features** — each has a repository (the functions pages call):
 
@@ -241,6 +246,8 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `whatsapp.ts` | `whatsappNumber`, `whatsappLink` | Links that open WhatsApp with a receipt, invoice or quote typed in |
 | `shifts/repository.ts` | `getOpenShift`, `getShifts`, `getShiftDetail`, `openShift`, `addCashMove`, `closeShift`, `summarizeShift` | Cash shifts and the maths for a shift's recap |
 | `debts/repository.ts` | `getReceivables`, `getSalePayments`, `recordSalePayment`, `getPayables`, `createPayable`, `deletePayable`, `payPayable` | Money owed both ways, and payments against it |
+| `assets/repository.ts` | `getAssets`, `createAsset`, `updateAsset`, `deleteAsset`, `setAssetDisposal`, `depreciationSchedule`, `accumulatedAt`, `depreciationIn`, `disposalResult`, `assetStatus`, `yearlySchedule`, `LIFE_PRESETS` | Fixed assets and the depreciation maths the books use |
+| `online-store/repository.ts` | `getOnlineSettings`, `saveOnlineSettings`, `getOnlineListings`, `saveOnlineListing`, `getStorefront`, `placeOnlineOrder`, `getPublicOrder`, `getOnlineOrders`, `acceptOnlineOrder`, `setOnlineOrderStatus`, `onlineTotals`, `normalizePhone`, `slugify` | The online store: its settings, the public shop and order pages, and the orders coming in |
 | `capital/repository.ts` | `getCapitalMoves`, `createCapitalMove`, `deleteCapitalMove`, `capitalBalance` | The owner's own money in and out |
 | `bundles/repository.ts` | `getBundles`, `createBundle`, `updateBundle`, `deleteBundle`, `regularPrice`, `bundleLines` | Bundles, and the maths that splits a bundle's price across its products |
 | `sales/history.ts` | `getRecentSales`, `getSaleDetail`, `getSalesInRange` | Read the latest 50 sales, one receipt, or every sale (with its items) between two dates |
@@ -282,11 +289,13 @@ Migrations are SQL files that run in date order to build the database.
 | `20261127000600_stamps_and_promos.sql` | Tables `product_promos` and `stamp_settings` (members read, managers change). Customers gain `stamps`; sales gain `stamps_earned`, `stamps_redeemed` and `stamp_discount`. `record_sale()` replaced again (version 5) with two more arguments, `target_stamp_cards` and `target_stamp_discount`, both defaulting to 0, so 15-argument calls (such as `issue_invoice`) still work |
 | `20261128000100_consignment_and_partners.sql` | Tables `partners` (members read, managers change), `partner_payouts`, `consignments`, `consignment_lines` and `consignment_moves` (managers read; written only by functions). Sales gain `partner_id`, `partner_commission` and `consignment_id`; payables gain `consignment_id`; expenses gain the `commissions` category. `record_sale()` replaced again (version 6) with `target_partner_id` and `target_consignment_id`, both defaulting to null. New functions `create_consignment()`, `return_consignment()`, `record_consignment_sold()`, `delete_consignment()`, `pay_partner()`, `undo_partner_payout()`. `save_journal_entry()` accepts the new `expense_commissions` account |
 | `20261128000200_locations_and_transfers.sql` | Tables `locations` (members read, managers add and change), `location_stock`, `stock_transfers` and `stock_transfer_lines` (written only by functions). Sales, shifts, inventory movements and stock counts gain `location_id` (null is the main shop); one open shift per shop. Deferred check `check_main_stock()` on `inventory` and `location_stock` keeps the main shop's share at zero or more. `record_sale()` replaced again (version 7) with `target_location_id`; `record_sale_payment()`, `open_shift()`, `add_shift_cash_move()`, `close_shift()`, `adjust_inventory()` and `start_stock_count()` take a location (default null); `complete_stock_count()` counts one place. New functions `main_stock()`, `require_branch()`, `location_label()`, `transfer_stock()`, `undo_stock_transfer()`, `delete_location()` |
+| `20261128000300_fixed_assets.sql` | Table `fixed_assets` (owner only): the asset register. No functions: the journal works out the purchase, monthly depreciation and sale from it |
+| `20261128000400_online_store.sql` | Tables `online_store_settings` (members read, managers change; the address is unique across all shops), `online_orders` and `online_order_items` (members read; written only by functions). Products gain `sell_online` and `online_description`. Functions `normalize_phone()` and `online_price()` (the best running promo); for visitors without a login `get_storefront()`, `place_online_order()` and `get_online_order()` (granted to `anon`); for the shop `accept_online_order()` (records the sale through `record_sale()`) and `set_online_order_status()` |
 | `20261126000200_materials_and_purchasing.sql` | Tables `suppliers`, `materials`, `material_movements`; `record_material_movement()` (changes stock, updates average cost on purchases) and `complete_production_batch()` (uses materials and adds finished stock in one step) |
 
 **Row level security (RLS)** means the database itself checks who is asking. Even if someone bypassed the app, they could not read another shop's data. It is also why the real database returns nothing unless you are signed in.
 
-**Testing the migrations** (`npm run test:migrations`, needs Docker Desktop running). `scripts/migration-tests/run.mjs` starts a throwaway Postgres 17 in Docker (nothing is published outside the machine, and it is removed at the end), adds a small stand-in for what Supabase already provides (`supabase-stand-in.sql`: the `auth` schema, `auth.uid()`, the `anon` / `authenticated` roles and Supabase's default grants), then applies every migration in order, each in its own transaction. Next it checks every `.rpc("...")` call in `src` against the functions in that database: the argument names must match and each function must have exactly one version, because PostgREST finds functions by name. Last, `behaviour-tests.sql` uses the functions as a signed-in owner, manager, staff member and outsider, so row level security applies, and checks the results (stock, points, stamps, commission, consignment, transfers, shifts, counts, invoices, payroll, production). Postgres only checks a function's inside when it runs, so a migration that applies can still be broken; this is what catches that (it found an ambiguous `price` variable in `create_consignment()`). Run it before applying new migrations to Supabase, and add checks for new functions at the end of `behaviour-tests.sql`: the steps build on each other, so numbers carry over. `-- --keep` leaves the database up to look around in. It does not cover Supabase's real login service or the API layer itself.
+**Testing the migrations** (`npm run test:migrations`, needs Docker Desktop running). `scripts/migration-tests/run.mjs` starts a throwaway Postgres 17 in Docker (nothing is published outside the machine, and it is removed at the end), adds a small stand-in for what Supabase already provides (`supabase-stand-in.sql`: the `auth` schema, `auth.uid()`, the `anon` / `authenticated` roles and Supabase's default grants), then applies every migration in order, each in its own transaction. Next it checks every `.rpc("...")` call in `src` against the functions in that database: the argument names must match and each function must have exactly one version, because PostgREST finds functions by name. Last, `behaviour-tests.sql` uses the functions as a signed-in owner, manager, staff member and outsider, and as a visitor without a login, so row level security applies, and checks the results (stock, points, stamps, commission, consignment, transfers, shifts, counts, invoices, payroll, production, fixed assets, online orders). Postgres only checks a function's inside when it runs, so a migration that applies can still be broken; this is what catches that (it found an ambiguous `price` variable in `create_consignment()`). Run it before applying new migrations to Supabase, and add checks for new functions at the end of `behaviour-tests.sql`: the steps build on each other, so numbers carry over. `-- --keep` leaves the database up to look around in. It does not cover Supabase's real login service or the API layer itself.
 
 ## 7. Following one action end to end: recording a sale
 
@@ -328,6 +337,7 @@ CRUD means Create, Read, Update, Delete: the four things you can do to a record.
 | Consignment | yes | yes | sold and returned counts only | only while nothing is sold or given back | `/consignment` |
 | Location (branch or warehouse) | yes | yes | name, type, address, on/off | only with no stock and no history (switch it off instead) | `/locations` |
 | Stock transfer | yes | yes | no (undo and move again) | undo, while the goods are still where they went | `/transfers` |
+| Fixed asset | yes | yes | everything (past depreciation is worked out again) | yes, with all its entries in the books | `/assets` |
 
 Some things are left out on purpose:
 
@@ -398,7 +408,7 @@ Sales made before costs were tracked have no cost, so the report warns that prof
 
 **Loyalty points.** Set on the Customers page: how much spend earns one point, and what one point is worth. With Rp 10,000 per point and Rp 100 per point, customers get 1% back. At the POS, a chosen customer's balance is shown and the cashier can spend some or all of it; the points' value comes off after the member discount. Every sale to a customer earns points on what was actually paid. The database checks the balance and works out the points again, so a balance cannot go below zero.
 
-**Still to do.** Stamp cards and promo rules like "buy 2 get 1" are not built yet.
+**Still to do.** Promo rules like "buy 2 get 1" are not built yet (product promos and stamp cards are in section 16).
 
 ## 11. Money in rupiah, checkout, shifts and debts
 
@@ -443,7 +453,7 @@ Both follow Randu's Invoice and Stock Opname screens, shaped for how Vinoux sell
 
 **Stock counts** (`/stock-count`). Starting a count makes a sheet with a line for every active product and/or every material. Type what is on the shelf and **Save counts** as you go; **Same** copies the system number when the shelf matches. Nothing changes until the count is finished, and the differences shown compare with the stock right now. **Finish count** (`complete_stock_count`, one transaction) sets each counted item's stock to the count, logs every difference (products as `stock_take` in `/inventory`, materials as `adjustment`, shown as "Stock take", in `/materials`) and keeps the stock and unit cost of that moment on the sheet, so it reads the same later. Lines left empty are not changed. The value of the differences is worked out at cost (HPP for products, average cost for materials). It is shown on the sheet but not yet put into the profit and loss report.
 
-**Still to do (seen in Randu, not built yet):** an online store and assets with depreciation.
+**Seen in Randu:** the online store is in section 20.
 
 ## 13. Price lists and customer tiers
 
@@ -481,7 +491,9 @@ These follow Randu's accounting reports (journal, ledger, trial balance, profit 
 
 **The reports.** Profit and loss counts sales on the day they were made (accrual), so it matches the Reports page: revenue there is the sales total minus tax, which equals sales minus discounts plus rounding here. The balance sheet shows profit not as a closing entry but as profit of earlier years plus profit of this year, so it always balances. The cash flow follows cash and bank and groups each change by where the money came from or went. The trial balance shows every account's balance on its debit or credit side.
 
-**Not covered yet:** assets with automatic depreciation (a manual entry can book it), cash moves inside a shift (cash in / out of the drawer is not an expense; record real expenses on the Expenses page), and refunds.
+**Report lists come from the chart.** Profit and loss and the balance sheet take their accounts from the chart of accounts by type, so a new account (like Partner commissions) shows up in them on its own. Before, the operating expenses were a hand-written list that left Partner commissions out of profit and loss.
+
+**Not covered yet:** cash moves inside a shift (cash in / out of the drawer is not an expense; record real expenses on the Expenses page), and refunds.
 
 ## 15. Staff, attendance and payroll
 
@@ -557,9 +569,45 @@ These follow Randu's outlets (cabang) and warehouses (gudang).
 
 **Not covered yet:** transfers that are sent and received in two steps, a separate price list or catalog per branch, materials at branches, consignment from a branch (it always comes from and goes back to the main shop), and renaming the main shop.
 
-## 19. How to do common things
+## 19. Fixed assets and depreciation
 
-- **Add a page:** create `src/app/<name>/page.tsx`, start it with `<AppNav title="..." />`, then add it to `navGroups` in `src/components/app-sidebar.tsx`. If it should be restricted, also add its path to `roleCanAccess` in `src/lib/supabase/proxy.ts`.
+These follow Randu's asset register (aset tetap, penyusutan). The owner only, like the books.
+
+**The register** (`/assets`). Each asset has a cost, the day it was bought, what it should still be worth at the end (often 0), a useful life in months and a method. The Indonesian tax groups are offered as presets (group 1 is 4 years, group 2 is 8, group 3 is 16, group 4 and permanent buildings 20); they are a guide, not tax advice. "Paid from" says where the money came from: cash, bank, the owner's own money (booked as owner's capital), or owned before the books started (booked against opening balances).
+
+**Depreciation** (`depreciationSchedule` in `src/lib/assets/repository.ts`) starts in the month the asset was bought and is worked out in whole rupiah:
+
+- **Straight line:** cost minus the value at the end, spread evenly over the months; the rounding evens out so the total is exact. Example: a Rp 4.800.000 machine over 4 years is Rp 100.000 a month.
+- **Declining balance** (saldo menurun): each year of the asset's life takes 2 / years of what is left at the start of that year, a twelfth each month, never below the value at the end, and the rest in the last month. Example: a Rp 12.000.000 laptop over 4 years is Rp 500.000 a month in its first year, Rp 250.000 in the second, Rp 125.000 in the third, and Rp 62.500 in the fourth with Rp 812.500 in its last month.
+
+**In the books** (`buildJournal`). The purchase is booked on the day it was bought (equipment / cash, bank, owner's capital or opening balances). Each month's depreciation of all assets is one entry on the month's last day (depreciation / equipment worn down), so this month's appears in reports once that day is reached. Selling or writing one off books what it fetched into cash or bank, takes out its cost and what had worn down, and puts the difference to other income (a gain) or other expenses (a loss); depreciation stops the month before. In the cash flow, buying and selling assets are investing. Nothing is stored in the journal: editing or deleting an asset changes its entries everywhere.
+
+**Not covered yet:** assets on the Reports page's profit and loss (it shows the Expenses page only; the Accounting page includes depreciation), revaluation, and assets bought on credit (record the bill on the Debts page and the asset as paid from cash when it is paid).
+
+## 20. Online store
+
+This follows Randu's online shop (toko online), shaped for selling over WhatsApp and Instagram: customers order on a page, the shop confirms on WhatsApp, and a confirmed order becomes a normal sale. There is no online payment. Customers pay the way the checkout instructions say (usually a bank transfer), and the shop checks the money has arrived before confirming.
+
+**Setting it up** (`/online-store`, managers). Choose an address (`/shop/<address>`: 3 to 40 lower-case letters, numbers or dashes, and no two shops on Biznizer can share one), the name and tagline at the top, the WhatsApp number customers message, pickup and/or delivery, and instructions shown at checkout (how to pay, where to pick up, delivery areas). Switching the store off keeps the settings; the page then says the shop is not taking orders. Every product is on the store until it is unticked there, and each can have a description customers see.
+
+**The customer's side** (`/shop/<address>`, no login, no sidebar). Products at the price after the best running promo (the same one the till would give), whether they are in stock, search and category chips. The page is told at most 20 of each product, so it never shows the real stock. The basket and the customer's name and number are remembered on their phone (localStorage), so a half-finished order survives a reload. Placing an order sends the basket to `place_online_order()`, which:
+
+- works out the prices itself from the catalog and promos, so a changed page cannot change them;
+- checks stock at the main shop (orders never take stock from a branch);
+- refuses a sixth waiting order from the same number, a basic guard against spam;
+- is safe to retry: the order id is made on the phone, so sending it twice gives the same order.
+
+The customer then sees `/shop/<address>/order/<id>`: where the order is (sent, confirmed, picked up or delivered, or turned down with the shop's reason), the items and total, and a button to send the order to the shop on WhatsApp. The id is random and only the customer is given it, and the page never shows their number or address.
+
+**The shop's side** (`/orders`, the whole team, like the till). New orders wait under **Waiting**. **Confirm** (`accept_online_order()`) finds the customer by WhatsApp number, or adds them, then records the order through `record_sale()` at the main shop, with today's tax and rounding, paid (choose how) or owed, and the note "Online order WEB-0001". From then on it is an ordinary sale: stock goes down (and is checked again), the customer earns points and stamps, and it is in reports, the books and the Debts page. **Turn down** changes no stock, and the reason is shown to the customer. **Mark picked up** or **Mark delivered** closes it. Each order has a WhatsApp button with a message ready for where the order is.
+
+**In demo mode** the store, the product listings and the orders are in Dexie (`demoOnlineSettings`, `demoOnlineListings`, `demoOnlineOrders`), so the shop page only works in the same browser as the app.
+
+**Not covered yet:** delivery fees on the order (agree them on WhatsApp; the sale holds the items only), product photos, online payment through a payment gateway, holding stock for waiting orders (it is checked when ordering and again when confirming), orders from a branch's stock, and stronger bot protection than the limit per number.
+
+## 21. How to do common things
+
+- **Add a page:** create `src/app/<name>/page.tsx`, start it with `<AppNav title="..." />`, then add it to `navGroups` in `src/components/app-sidebar.tsx`. If it should be restricted, also add its path to `roleCanAccess` in `src/lib/supabase/proxy.ts`. A public page (no login) goes in `HIDDEN_ON` in the sidebar file and in `isPublicPath` in `src/lib/supabase/proxy.ts` instead, and must get its data only through security-definer functions granted to `anon`, like the online store's.
 - **Add a new kind of data:** write a migration for the table, add a repository function in `src/lib`, add the matching function in `src/lib/demo/store.ts` (and a table in `src/lib/offline/database.ts`), then call the repository function from the page.
 - **Show a price:** `const { formatMoney } = useLocale();` then `{formatMoney(product.price)}`.
 - **Change a colour or the glass look:** edit `src/app/globals.css`.

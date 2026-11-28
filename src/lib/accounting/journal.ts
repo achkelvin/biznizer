@@ -19,7 +19,12 @@
 //                    stock their sale took off: stock of perfumes / we owe suppliers
 //   Bill paid        we owe suppliers / cash or bank
 //   Owner's capital  cash / owner's capital; drawings: owner's drawings / cash
+//   Fixed asset      equipment / cash, bank, owner's capital or opening balances; at each month's
+//                    end, depreciation / equipment worn down (all assets in one entry); sold:
+//                    cash or bank and worn down / equipment, the gain to other income or the
+//                    loss to other expenses
 
+import { depreciationSchedule, disposalResult, monthEnd, type AssetFunding, type FixedAsset } from "@/lib/assets/repository";
 import type { CapitalMove } from "@/lib/capital/repository";
 import type { Payable, PayablePayment } from "@/lib/debts/repository";
 import { expenseCategoryLabels, type Expense } from "@/lib/expenses/repository";
@@ -31,7 +36,7 @@ import type { SaleDetail } from "@/lib/sales/history";
 import type { PaymentMethod } from "@/lib/sales/repository";
 import type { SalePayment } from "@/lib/shifts/repository";
 
-import { accountByKey, CASH_ACCOUNTS, expenseAccount, isDebitNormal, type AccountKey } from "./accounts";
+import { accountByKey, ACCOUNTS, CASH_ACCOUNTS, expenseAccount, isDebitNormal, type AccountKey, type AccountType } from "./accounts";
 
 export type ManualEntryKind = "manual" | "opening" | "correction";
 
@@ -60,9 +65,11 @@ export type AccountingSources = {
   /** Cost (HPP) of one unit of each product now, for valuing stock changes. */
   productCosts: Record<string, number>;
   manualEntries: ManualEntry[];
+  /** The fixed asset register; depreciation is worked out from it. */
+  assets: FixedAsset[];
 };
 
-export type JournalSource = "sale" | "payment" | "expense" | "purchase" | "production" | "material_stock" | "bill" | "bill_payment" | "capital" | "product_stock" | "manual";
+export type JournalSource = "sale" | "payment" | "expense" | "purchase" | "production" | "material_stock" | "bill" | "bill_payment" | "capital" | "product_stock" | "asset" | "depreciation" | "manual";
 
 export type JournalLine = { account: AccountKey; debit: number; credit: number };
 
@@ -111,7 +118,8 @@ function makeEntry(entry: Omit<JournalEntry, "lines">, lines: Array<{ account: A
 const dr = (account: AccountKey, amount: number) => ({ account, amount, side: "debit" as const });
 const cr = (account: AccountKey, amount: number) => ({ account, amount, side: "credit" as const });
 
-export function buildJournal(sources: AccountingSources): JournalEntry[] {
+/** `today` (YYYY-MM-DD) sets the last month depreciation is booked for: depreciation of the current month is dated its last day. */
+export function buildJournal(sources: AccountingSources, today: string = localDateKey(new Date())): JournalEntry[] {
   const entries: JournalEntry[] = [];
   const push = (entry: JournalEntry | null) => {
     if (entry) entries.push(entry);
@@ -270,6 +278,46 @@ export function buildJournal(sources: AccountingSources): JournalEntry[] {
     ));
   }
 
+  // ---------- Fixed assets ----------
+  const fundedFrom: Record<AssetFunding, AccountKey> = { cash: "cash", bank: "bank", owner: "capital", opening: "opening_balances" };
+  const thisMonth = today.slice(0, 7);
+  const depreciationByMonth = new Map<string, { amount: number; assets: number }>();
+  for (const asset of sources.assets) {
+    const opening = asset.paidFrom === "opening";
+    push(makeEntry(
+      { id: `asset:${asset.id}`, date: asset.acquiredOn, at: asset.createdAt, source: "asset", description: opening ? text(`Already owned: ${asset.name}`, `Sudah dimiliki: ${asset.name}`) : text(`Bought ${asset.name}`, `Beli ${asset.name}`), href: "/assets", manualId: null },
+      [dr("equipment", asset.cost), cr(fundedFrom[asset.paidFrom], asset.cost)],
+    ));
+    // A sold asset's months all come before the sale; otherwise up to this month.
+    for (const row of depreciationSchedule(asset)) {
+      if (!asset.disposedOn && row.month > thisMonth) break;
+      const month = depreciationByMonth.get(row.month) ?? { amount: 0, assets: 0 };
+      depreciationByMonth.set(row.month, { amount: month.amount + row.amount, assets: month.assets + 1 });
+    }
+    if (asset.disposedOn) {
+      const result = disposalResult(asset);
+      const sold = asset.disposalAmount > 0;
+      push(makeEntry(
+        { id: `asset-disposal:${asset.id}`, date: asset.disposedOn, at: `${asset.disposedOn}T23:59:59`, source: "asset", description: sold ? text(`Sold ${asset.name}`, `Jual ${asset.name}`) : text(`Wrote off ${asset.name}`, `Hapus buku ${asset.name}`), href: "/assets", manualId: null },
+        [
+          dr(asset.disposalTo, asset.disposalAmount),
+          dr("accumulated_depreciation", result.accumulated),
+          cr("equipment", asset.cost),
+          result.gain >= 0 ? cr("other_income", result.gain) : dr("expense_other", -result.gain),
+        ],
+      ));
+    }
+  }
+  for (const [month, total] of depreciationByMonth) {
+    const date = monthEnd(month);
+    const [year, monthNumber] = month.split("-").map(Number);
+    const when = (locale: string) => new Date(Date.UTC(year, monthNumber - 1, 1)).toLocaleDateString(locale, { month: "long", year: "numeric", timeZone: "UTC" });
+    push(makeEntry(
+      { id: `depreciation:${month}`, date, at: `${date}T23:59:59`, source: "depreciation", description: text(`Depreciation for ${when("en-GB")} (${total.assets} ${total.assets === 1 ? "asset" : "assets"})`, `Penyusutan ${when("id-ID")} (${total.assets} aset)`), href: "/assets", manualId: null },
+      [dr("depreciation", total.amount), cr("accumulated_depreciation", total.amount)],
+    ));
+  }
+
   // ---------- Manual entries ----------
   for (const manual of sources.manualEntries) {
     entries.push({ id: `manual:${manual.id}`, date: manual.date, at: manual.createdAt, source: "manual", description: text(manual.description), href: null, manualId: manual.id, lines: manual.lines.map((line) => ({ account: line.account, debit: line.debit, credit: line.credit })) });
@@ -335,9 +383,11 @@ export type StatementRow = { account: AccountKey; amount: number };
 const rowsFor = (sums: Map<AccountKey, number>, keys: AccountKey[]) => keys.map((account) => ({ account, amount: normalBalance(account, sums.get(account) ?? 0) })).filter((row) => Math.abs(row.amount) >= 0.005);
 const sum = (rows: StatementRow[]) => round2(rows.reduce((total, row) => total + row.amount, 0));
 
-const REVENUE: AccountKey[] = ["sales", "sales_discounts", "rounding", "other_income"];
+// Taken from the chart of accounts, in its order, so a new account always shows up in the reports.
+const accountsOfType = (type: AccountType) => ACCOUNTS.filter((account) => account.type === type).map((account) => account.key);
+const REVENUE: AccountKey[] = accountsOfType("revenue");
 const COST_OF_SALES: AccountKey[] = ["cogs", "stock_differences", "other_purchases"];
-const OPERATING: AccountKey[] = ["expense_rent", "expense_salaries", "expense_marketing", "expense_utilities", "expense_shipping", "expense_supplies", "bank_fees", "depreciation", "tax_expense", "expense_other"];
+const OPERATING: AccountKey[] = accountsOfType("expense").filter((key) => !COST_OF_SALES.includes(key));
 
 /** Profit and loss between two dates (both included). */
 export function profitAndLoss(entries: JournalEntry[], from: string, to: string) {
@@ -363,9 +413,9 @@ function netProfitOf(entries: JournalEntry[]) {
   return round2(profit);
 }
 
-const ASSETS: AccountKey[] = ["cash", "bank", "receivables", "inventory_goods", "inventory_materials", "prepaid", "equipment", "accumulated_depreciation"];
-const LIABILITIES: AccountKey[] = ["payables", "tax_payable", "loans", "other_liabilities"];
-const EQUITY: AccountKey[] = ["capital", "drawings", "opening_balances", "retained_earnings"];
+const ASSETS: AccountKey[] = accountsOfType("asset");
+const LIABILITIES: AccountKey[] = accountsOfType("liability");
+const EQUITY: AccountKey[] = accountsOfType("equity");
 
 /**
  * The balance sheet at the end of a day. Profit is not closed into equity by an entry; it is
@@ -403,6 +453,8 @@ function cashFlowLine(entry: JournalEntry, cashChange: number): Omit<CashFlowRow
       return { key: "materials", section: "operating", label: text("Materials bought", "Pembelian bahan baku") };
     case "bill_payment":
       return { key: "suppliers", section: "operating", label: text("Paid to suppliers", "Dibayar ke pemasok") };
+    case "asset":
+      return cashChange < 0 ? { key: "assets_bought", section: "investing", label: text("Equipment bought", "Pembelian aset tetap") } : { key: "assets_sold", section: "investing", label: text("Equipment sold", "Penjualan aset tetap") };
     case "capital":
       return cashChange >= 0 ? { key: "capital_in", section: "financing", label: text("Owner put money in", "Setoran modal pemilik") } : { key: "capital_out", section: "financing", label: text("Owner took money out", "Prive pemilik") };
     default: {

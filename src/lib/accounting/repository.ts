@@ -4,6 +4,7 @@
 // records every time. Only manual entries (opening balances, equipment, bank fees, corrections)
 // are saved, in journal_entries and journal_lines. The books are for the owner only.
 
+import { getAssets } from "@/lib/assets/repository";
 import { getCapitalMoves } from "@/lib/capital/repository";
 import { getCustomers } from "@/lib/customers/repository";
 import type { Payable, PayablePayment } from "@/lib/debts/repository";
@@ -50,7 +51,7 @@ export async function getAccountingSources(): Promise<AccountingSources> {
   const supabase = createClient();
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-  const [sales, customers, paymentRows, expenses, movementRows, materials, suppliers, payableRows, payablePaymentRows, capital, inventoryRows, productRows, entryRows] = await Promise.all([
+  const [sales, customers, paymentRows, expenses, movementRows, materials, suppliers, payableRows, payablePaymentRows, capital, inventoryRows, productRows, entryRows, assets] = await Promise.all([
     getSalesInRange(new Date(0), tomorrow),
     getCustomers(),
     fetchAll<{ id: string; sale_id: string; amount: number | string; payment_method: PaymentMethod; paid_at: string; shift_id: string | null }>((from, to) => supabase.from("sale_payments").select("id, sale_id, amount, payment_method, paid_at, shift_id").eq("store_id", storeId).order("paid_at").range(from, to)),
@@ -65,6 +66,7 @@ export async function getAccountingSources(): Promise<AccountingSources> {
     // Archived products too: old sales and stock changes still point at them.
     fetchAll<{ id: string; name: string; cost: number | string | null }>((from, to) => supabase.from("products").select("id, name, cost").eq("store_id", storeId).order("id").range(from, to)),
     fetchAll<EntryRow>((from, to) => supabase.from("journal_entries").select(ENTRY_SELECT).eq("store_id", storeId).order("entry_date").range(from, to)),
+    getAssets(),
   ]);
 
   const customerNames = new Map(customers.map((customer) => [customer.id, customer.name]));
@@ -102,6 +104,7 @@ export async function getAccountingSources(): Promise<AccountingSources> {
     inventoryMovements,
     productCosts: Object.fromEntries(productRows.map((product) => [product.id, Number(product.cost ?? 0)])),
     manualEntries,
+    assets,
   };
 }
 

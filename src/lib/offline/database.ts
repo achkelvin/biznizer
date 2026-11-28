@@ -21,6 +21,8 @@ import type { ProductPromo, StampSettings } from "@/lib/promos/repository";
 import type { Partner, PartnerPayout } from "@/lib/partners/repository";
 import type { Consignment } from "@/lib/consignment/repository";
 import type { Location, LocationStockRow, StockTransfer } from "@/lib/locations/repository";
+import type { FixedAsset } from "@/lib/assets/repository";
+import type { OnlineOrder, OnlineStoreSettings } from "@/lib/online-store/repository";
 import type { ProductionBatch } from "@/lib/production/repository";
 import type { SaleDetail } from "@/lib/sales/history";
 import type { HeldSale, SalePayload } from "@/lib/sales/repository";
@@ -79,6 +81,11 @@ export class BiznizerDatabase extends Dexie {
   // One row per branch or warehouse and product; id is "locationId:productId". The main shop has the rest.
   demoLocationStock!: EntityTable<LocationStockRow & { id: string }, "id">;
   demoTransfers!: EntityTable<StockTransfer, "id">;
+  demoAssets!: EntityTable<FixedAsset, "id">;
+  demoOnlineSettings!: EntityTable<OnlineStoreSettings & { id: string }, "id">;
+  // One row per product changed on the Online store page; id is the product's id. Products without a row are sold online.
+  demoOnlineListings!: EntityTable<{ id: string; sellOnline: boolean; description: string }, "id">;
+  demoOnlineOrders!: EntityTable<OnlineOrder, "id">;
   // Sales put aside at the POS. Kept on this device in both modes.
   heldSales!: EntityTable<HeldSale, "id">;
 
@@ -176,6 +183,14 @@ export class BiznizerDatabase extends Dexie {
       demoLocations: "id, name",
       demoLocationStock: "id, locationId, productId",
       demoTransfers: "id, createdAt",
+    });
+    this.version(19).stores({
+      demoAssets: "id, acquiredOn",
+    });
+    this.version(20).stores({
+      demoOnlineSettings: "id",
+      demoOnlineListings: "id",
+      demoOnlineOrders: "id, createdAt",
     });
   }
 }

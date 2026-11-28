@@ -7,9 +7,15 @@ import { getStoreId, isAuthDisabled } from "@/lib/env";
 type StoreRole = "owner" | "manager" | "staff";
 
 function roleCanAccess(role: StoreRole | null, pathname: string) {
-  if (pathname.startsWith("/team") || pathname.startsWith("/capital") || pathname.startsWith("/accounting") || pathname.startsWith("/payroll")) return role === "owner";
-  if (pathname.startsWith("/catalog") || pathname.startsWith("/pricing") || pathname.startsWith("/production") || pathname.startsWith("/inventory") || pathname.startsWith("/reports") || pathname.startsWith("/expenses") || pathname.startsWith("/materials") || pathname.startsWith("/suppliers") || pathname.startsWith("/customers") || pathname.startsWith("/bundles") || pathname.startsWith("/vouchers") || pathname.startsWith("/promos") || pathname.startsWith("/partners") || pathname.startsWith("/consignment") || pathname.startsWith("/locations") || pathname.startsWith("/transfers") || pathname.startsWith("/debts") || pathname.startsWith("/settings") || pathname.startsWith("/invoices") || pathname.startsWith("/stock-count") || pathname.startsWith("/tiers") || pathname.startsWith("/price-lists") || pathname.startsWith("/staff") || pathname.startsWith("/attendance")) return role === "owner" || role === "manager";
+  if (pathname.startsWith("/team") || pathname.startsWith("/capital") || pathname.startsWith("/accounting") || pathname.startsWith("/payroll") || pathname.startsWith("/assets")) return role === "owner";
+  if (pathname.startsWith("/catalog") || pathname.startsWith("/pricing") || pathname.startsWith("/production") || pathname.startsWith("/inventory") || pathname.startsWith("/reports") || pathname.startsWith("/expenses") || pathname.startsWith("/materials") || pathname.startsWith("/suppliers") || pathname.startsWith("/customers") || pathname.startsWith("/bundles") || pathname.startsWith("/vouchers") || pathname.startsWith("/promos") || pathname.startsWith("/partners") || pathname.startsWith("/consignment") || pathname.startsWith("/locations") || pathname.startsWith("/transfers") || pathname.startsWith("/debts") || pathname.startsWith("/settings") || pathname.startsWith("/invoices") || pathname.startsWith("/stock-count") || pathname.startsWith("/tiers") || pathname.startsWith("/price-lists") || pathname.startsWith("/staff") || pathname.startsWith("/attendance") || pathname.startsWith("/online-store")) return role === "owner" || role === "manager";
   return true;
+}
+
+// Pages anyone can open without a login: the online shop customers order from, and their
+// order's page. They get their data only through functions granted to visitors (anon).
+function isPublicPath(pathname: string) {
+  return pathname === "/shop" || pathname.startsWith("/shop/");
 }
 
 function clearAuthCookies(request: NextRequest, response: NextResponse) {
@@ -31,6 +37,8 @@ export async function updateSession(request: NextRequest) {
   if (isAuthDisabled()) {
     return request.nextUrl.pathname === "/login" ? NextResponse.redirect(new URL("/", request.url)) : NextResponse.next({ request });
   }
+
+  if (isPublicPath(request.nextUrl.pathname)) return NextResponse.next({ request });
 
   let response = NextResponse.next({ request });
   const env = getPublicEnv();

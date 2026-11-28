@@ -7,16 +7,20 @@ import { AppNav } from "@/components/top-nav";
 import { refreshCatalog } from "@/lib/catalog/repository";
 import { text, useLocale, type Text } from "@/lib/locale";
 import { getRecentSales, type SaleRecord } from "@/lib/sales/history";
+import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
 
 const LOW_STOCK_AT = 5;
 
-const quickActions: Array<{ title: Text; description: Text; href: string }> = [
+// `roles` mirrors the access rules in src/lib/supabase/proxy.ts, so staff only see links they can open.
+const MANAGERS: StoreRole[] = ["owner", "manager"];
+
+const quickActions: Array<{ title: Text; description: Text; href: string; roles?: StoreRole[] }> = [
   { title: text("Point of sale", "Kasir"), description: text("Run the counter and process transactions.", "Jalankan kasir dan proses transaksi."), href: "/pos" },
   { title: text("Sales", "Penjualan"), description: text("Review completed orders and revenue.", "Tinjau pesanan selesai dan pendapatan."), href: "/sales" },
   { title: text("Analytics", "Analitik"), description: text("Compare revenue, payment mix, and top receipts.", "Bandingkan pendapatan, metode bayar, dan struk teratas."), href: "/analytics" },
-  { title: text("Catalog", "Katalog"), description: text("Manage products and what the POS sells.", "Kelola produk yang dijual di kasir."), href: "/catalog" },
-  { title: text("Inventory", "Stok"), description: text("Review stock levels and adjustments.", "Tinjau jumlah stok dan penyesuaiannya."), href: "/inventory" },
-  { title: text("Production", "Produksi"), description: text("Plan batches and track production costs.", "Rencanakan batch dan pantau biaya produksi."), href: "/production" },
+  { title: text("Catalog", "Katalog"), description: text("Manage products and what the POS sells.", "Kelola produk yang dijual di kasir."), href: "/catalog", roles: MANAGERS },
+  { title: text("Inventory", "Stok"), description: text("Review stock levels and adjustments.", "Tinjau jumlah stok dan penyesuaiannya."), href: "/inventory", roles: MANAGERS },
+  { title: text("Production", "Produksi"), description: text("Plan batches and track production costs.", "Rencanakan batch dan pantau biaya produksi."), href: "/production", roles: MANAGERS },
 ];
 
 type LoadState = "loading" | "ready" | "error";
@@ -27,6 +31,7 @@ export default function Home() {
   const [productCount, setProductCount] = useState(0);
   const [lowStockCount, setLowStockCount] = useState(0);
   const [loadState, setLoadState] = useState<LoadState>("loading");
+  const [role, setRole] = useState<StoreRole | null>(null);
   const [errorMessage, setErrorMessage] = useState<Text>(text(""));
 
   useEffect(() => {
@@ -51,6 +56,14 @@ export default function Home() {
     void loadDashboard();
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    getCurrentUserRole().then((found) => { if (active) setRole(found); }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  const visibleActions = quickActions.filter((action) => !action.roles || (role !== null && action.roles.includes(role)));
 
   const revenue = useMemo(() => recentSales.reduce((sum, sale) => sum + sale.total, 0), [recentSales]);
   const averageTicket = recentSales.length > 0 ? revenue / recentSales.length : 0;
@@ -122,7 +135,7 @@ export default function Home() {
           <section className="surface p-5 sm:p-6">
             <h2 className="mb-4 text-lg font-semibold">{t("Quick access", "Akses cepat")}</h2>
             <ul className="space-y-2">
-              {quickActions.map((action) => (
+              {visibleActions.map((action) => (
                 <li key={action.href}>
                   <Link className="inset-panel group flex items-center justify-between gap-3 px-4 py-3 transition hover:bg-white/80" href={action.href}>
                     <span className="min-w-0">
