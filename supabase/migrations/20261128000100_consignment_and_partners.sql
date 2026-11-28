@@ -464,7 +464,8 @@ declare
   line jsonb;
   product public.products%rowtype;
   qty integer;
-  price numeric;
+  -- Not called "price": products has a price column, and the cost update below joins it.
+  line_price numeric;
   ref text;
   next_number integer;
   updated_rows integer;
@@ -509,11 +510,11 @@ begin
   for line in select * from jsonb_array_elements(target_lines)
   loop
     qty := (line->>'quantity')::integer;
-    price := round(coalesce((line->>'unit_price')::numeric, 0));
+    line_price := round(coalesce((line->>'unit_price')::numeric, 0));
     if qty is null or qty <= 0 then
       raise exception 'Each quantity must be more than zero';
     end if;
-    if price < 0 then
+    if line_price < 0 then
       raise exception 'A price cannot be below zero';
     end if;
 
@@ -526,7 +527,7 @@ begin
     end if;
 
     insert into public.consignment_lines (store_id, consignment_id, product_id, unit_price, quantity)
-    values (target_store_id, target_consignment_id, product.id, price, qty);
+    values (target_store_id, target_consignment_id, product.id, line_price, qty);
 
     if target_direction = 'out' then
       update public.inventory
@@ -539,7 +540,7 @@ begin
     else
       -- What we pay the supplier is the cost (HPP) of these, averaged with any stock already on the shelf.
       update public.products p
-      set cost = round((greatest(i.quantity, 0) * p.cost + qty * price) / (greatest(i.quantity, 0) + qty), 2)
+      set cost = round((greatest(i.quantity, 0) * p.cost + qty * line_price) / (greatest(i.quantity, 0) + qty), 2)
       from public.inventory i
       where p.id = product.id and i.product_id = p.id and i.store_id = target_store_id;
 

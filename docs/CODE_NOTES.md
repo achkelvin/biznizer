@@ -286,6 +286,8 @@ Migrations are SQL files that run in date order to build the database.
 
 **Row level security (RLS)** means the database itself checks who is asking. Even if someone bypassed the app, they could not read another shop's data. It is also why the real database returns nothing unless you are signed in.
 
+**Testing the migrations** (`npm run test:migrations`, needs Docker Desktop running). `scripts/migration-tests/run.mjs` starts a throwaway Postgres 17 in Docker (nothing is published outside the machine, and it is removed at the end), adds a small stand-in for what Supabase already provides (`supabase-stand-in.sql`: the `auth` schema, `auth.uid()`, the `anon` / `authenticated` roles and Supabase's default grants), then applies every migration in order, each in its own transaction. Next it checks every `.rpc("...")` call in `src` against the functions in that database: the argument names must match and each function must have exactly one version, because PostgREST finds functions by name. Last, `behaviour-tests.sql` uses the functions as a signed-in owner, manager, staff member and outsider, so row level security applies, and checks the results (stock, points, stamps, commission, consignment, transfers, shifts, counts, invoices, payroll, production). Postgres only checks a function's inside when it runs, so a migration that applies can still be broken; this is what catches that (it found an ambiguous `price` variable in `create_consignment()`). Run it before applying new migrations to Supabase, and add checks for new functions at the end of `behaviour-tests.sql`: the steps build on each other, so numbers carry over. `-- --keep` leaves the database up to look around in. It does not cover Supabase's real login service or the API layer itself.
+
 ## 7. Following one action end to end: recording a sale
 
 1. You click a product on `/pos`. `addToCart` adds it to the `cart` state.
@@ -562,3 +564,4 @@ These follow Randu's outlets (cabang) and warehouses (gudang).
 - **Show a price:** `const { formatMoney } = useLocale();` then `{formatMoney(product.price)}`.
 - **Change a colour or the glass look:** edit `src/app/globals.css`.
 - **Before committing:** run `npm run lint` and `npm run build`.
+- **Before applying migrations to Supabase:** run `npm run test:migrations` (Docker Desktop must be running). When a migration adds or changes a database function, add checks for it at the end of `scripts/migration-tests/behaviour-tests.sql`.
