@@ -144,6 +144,8 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `vouchers/page.tsx` | `/vouchers` | Voucher codes: a % or fixed discount, a minimum order and an optional last day. Add, edit, delete, switch off |
 | `promos/page.tsx` | `/promos` | Managers and owners. Product promos (a % or an amount off one product, between two optional days, switched on or off) and the stamp card settings |
 | `partners/page.tsx` | `/partners` | Managers and owners. Partners (rekanan) who bring sales and earn a commission: sales, money brought in and commission for a period, what is still owed, paying them (a Partner commissions expense) and taking a payment back |
+| `locations/page.tsx` | `/locations` | Managers and owners. Branches (shops with their own till) and warehouses (stock only): add, edit, switch off, delete. Units and value at cost at each place, and a table of every product's stock at each place |
+| `transfers/page.tsx` | `/transfers` | Managers and owners. Move stock between the main shop, branches and warehouses, and take a transfer back |
 | `consignment/page.tsx` | `/consignment` | Managers and owners. Goods left with a partner shop to sell (stock out; record what sold as a sale to them, and what came back) and a supplier's goods left with us (stock in; record what sold as a bill to them, and what goes back) |
 | `shifts/page.tsx` | `/shifts` | Open a shift with the cash in the drawer, record cash in or out, close it by counting. Shows a recap (sales, money by payment method, discounts, tax, unpaid) and past shifts with any cash missing or extra |
 | `debts/page.tsx` | `/debts` | Two tabs: customers who still owe for "pay later" sales, and supplier bills not paid yet. Record payments against either, and add supplier bills |
@@ -227,6 +229,7 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `catalog/demo-products.ts` | `demoProducts` | Four sample perfumes |
 | `sales/repository.ts` | `CartLine`, `cartTotals`, `toSalePayload`, `recordSale` | Cart rows, the subtotal / member discount / total sum, turning a cart into a sale (same product at the same price becomes one item with a quantity), and saving it |
 | `customers/repository.ts` | `getCustomers`, `createCustomer`, `updateCustomer`, `deleteCustomer`, `getCustomerStats`, `getLoyaltySettings`, `saveLoyaltySettings`, `pointsEarned`, `maxRedeemable` | Customers, their own discount, tier and points, and the points rules. Stats come from the sales table, so they never drift |
+| `locations/repository.ts` | `getLocations`, `createLocation`, `updateLocation`, `deleteLocation`, `getLocationStock`, `stockAt`, `getDeviceLocationId`, `setDeviceLocationId`, `usableDeviceLocation`, `getTransfers`, `transferStock`, `undoTransfer` | Branches and warehouses, the stock at each place (the main shop has the total minus everything elsewhere), the shop this device's till is at, and transfers |
 | `partners/repository.ts` | `getPartners`, `createPartner`, `updatePartner`, `deletePartner`, `getPartnerSales`, `getPartnerPayouts`, `payPartner`, `undoPartnerPayout`, `commissionFor`, `partnerStats`, `partnerOwed` | Partners, the commission rule (same as `record_sale()`), and what each has earned and been paid |
 | `consignment/repository.ts` | `getConsignments`, `createConsignment`, `sellConsignment`, `recordSupplierSold`, `returnConsignment`, `deleteConsignment`, `consignmentSalePayload`, `lineLeft`, `consignmentTotals`, `lineQuantities` | Consignment both ways. A partner paying for consigned goods is a sale through `recordSale` with `consignmentId` |
 | `promos/repository.ts` | `getPromos`, `createPromo`, `updatePromo`, `deletePromo`, `promoStatus`, `promoPrice`, `bestPromo`, `getStampSettings`, `saveStampSettings`, `stampsEarned`, `fullCards` | Product promos and the stamp card, and the rules for a promo price and the stamps a sale earns |
@@ -278,6 +281,7 @@ Migrations are SQL files that run in date order to build the database.
 | `20261127000500_staff_and_payroll.sql` | Tables `staff` (managers), `staff_pay` (owner only), `attendance` (one row per person per day), `payroll_runs` and `payslips` (owner only). Expenses gain `payment_method`. Functions `save_payroll_run()`, `pay_payroll_run()` (one Salaries expense per payslip) and `undo_payroll_payment()` |
 | `20261127000600_stamps_and_promos.sql` | Tables `product_promos` and `stamp_settings` (members read, managers change). Customers gain `stamps`; sales gain `stamps_earned`, `stamps_redeemed` and `stamp_discount`. `record_sale()` replaced again (version 5) with two more arguments, `target_stamp_cards` and `target_stamp_discount`, both defaulting to 0, so 15-argument calls (such as `issue_invoice`) still work |
 | `20261128000100_consignment_and_partners.sql` | Tables `partners` (members read, managers change), `partner_payouts`, `consignments`, `consignment_lines` and `consignment_moves` (managers read; written only by functions). Sales gain `partner_id`, `partner_commission` and `consignment_id`; payables gain `consignment_id`; expenses gain the `commissions` category. `record_sale()` replaced again (version 6) with `target_partner_id` and `target_consignment_id`, both defaulting to null. New functions `create_consignment()`, `return_consignment()`, `record_consignment_sold()`, `delete_consignment()`, `pay_partner()`, `undo_partner_payout()`. `save_journal_entry()` accepts the new `expense_commissions` account |
+| `20261128000200_locations_and_transfers.sql` | Tables `locations` (members read, managers add and change), `location_stock`, `stock_transfers` and `stock_transfer_lines` (written only by functions). Sales, shifts, inventory movements and stock counts gain `location_id` (null is the main shop); one open shift per shop. Deferred check `check_main_stock()` on `inventory` and `location_stock` keeps the main shop's share at zero or more. `record_sale()` replaced again (version 7) with `target_location_id`; `record_sale_payment()`, `open_shift()`, `add_shift_cash_move()`, `close_shift()`, `adjust_inventory()` and `start_stock_count()` take a location (default null); `complete_stock_count()` counts one place. New functions `main_stock()`, `require_branch()`, `location_label()`, `transfer_stock()`, `undo_stock_transfer()`, `delete_location()` |
 | `20261126000200_materials_and_purchasing.sql` | Tables `suppliers`, `materials`, `material_movements`; `record_material_movement()` (changes stock, updates average cost on purchases) and `complete_production_batch()` (uses materials and adds finished stock in one step) |
 
 **Row level security (RLS)** means the database itself checks who is asking. Even if someone bypassed the app, they could not read another shop's data. It is also why the real database returns nothing unless you are signed in.
@@ -320,6 +324,8 @@ CRUD means Create, Read, Update, Delete: the four things you can do to a record.
 | Partner | yes | yes | everything (past sales keep their commission) | only without sales (switch them off instead) | `/partners` |
 | Partner payment | yes | yes | no (undo and pay again) | yes, with its expense | `/partners` |
 | Consignment | yes | yes | sold and returned counts only | only while nothing is sold or given back | `/consignment` |
+| Location (branch or warehouse) | yes | yes | name, type, address, on/off | only with no stock and no history (switch it off instead) | `/locations` |
+| Stock transfer | yes | yes | no (undo and move again) | undo, while the goods are still where they went | `/transfers` |
 
 Some things are left out on purpose:
 
@@ -435,7 +441,7 @@ Both follow Randu's Invoice and Stock Opname screens, shaped for how Vinoux sell
 
 **Stock counts** (`/stock-count`). Starting a count makes a sheet with a line for every active product and/or every material. Type what is on the shelf and **Save counts** as you go; **Same** copies the system number when the shelf matches. Nothing changes until the count is finished, and the differences shown compare with the stock right now. **Finish count** (`complete_stock_count`, one transaction) sets each counted item's stock to the count, logs every difference (products as `stock_take` in `/inventory`, materials as `adjustment`, shown as "Stock take", in `/materials`) and keeps the stock and unit cost of that moment on the sheet, so it reads the same later. Lines left empty are not changed. The value of the differences is worked out at cost (HPP for products, average cost for materials). It is shown on the sheet but not yet put into the profit and loss report.
 
-**Still to do (seen in Randu, not built yet):** several warehouses or branches, an online store, and assets with depreciation.
+**Still to do (seen in Randu, not built yet):** an online store and assets with depreciation.
 
 ## 13. Price lists and customer tiers
 
@@ -531,7 +537,25 @@ These follow Randu's consignment report ("titipan ke konsumen & dari supplier") 
 
 **Not covered yet:** adding more goods to an open consignment (record a new one), a partner's own login, commission on invoices, and different rates per product.
 
-## 18. How to do common things
+## 18. Branches, warehouses and transfers
+
+These follow Randu's outlets (cabang) and warehouses (gudang).
+
+**Where stock is.** The main shop is not stored as a location: in the database `location_id` null means the main shop, so everything recorded before branches existed still means the main shop. A product's stock in the catalog (`inventory.quantity`) is the **total across every place**. Each branch or warehouse keeps its own share in `location_stock`, and the main shop has the rest: the total minus everything elsewhere (`main_stock()` in the database, `stockAt()` in the app). This way production, purchases, consignment, invoices and the catalog keep working unchanged, at the main shop. A deferred check (`check_main_stock()`, run when the transaction ends) refuses anything that would leave the main shop below zero, such as selling at the main shop what is really at a branch.
+
+**Locations** (`/locations`). A **branch** is another shop with its own till, stock and shifts; a **warehouse** only holds stock and cannot sell. Switching a location off keeps its stock and history but stops selling there and moving stock in. A location can only be deleted with no stock and no history. The page shows units and value at cost at each place, and every product's stock at each place.
+
+**Transfers** (`/transfers`). Move stock from one place to another the moment it is recorded (TRF-0001, TRF-0002 ...). The total does not change, so transfers are not in the journal and do not change profit. **Undo** takes one back while the goods are still where they went.
+
+**Selling at a branch.** Each device remembers which shop its till is at (`getDeviceLocationId`, kept in the browser). The POS shows "Selling at" once there is a branch; it then shows each product's stock at that shop, and `record_sale()` (version 7, `target_location_id`) takes the sale off that shop's stock as well as the total. **Shifts** are per shop: one open shift at each, and a sale or a later payment goes to the shift open where it was taken. The Shifts page uses the same choice ("Till at").
+
+**Stock changes and counts at a place.** The Inventory page shows where each product's stock is and adjusts stock at a chosen place (`adjust_inventory()` with a location). A stock count is of one place's shelves: finishing it sets that place's stock to what was counted and moves the total by the difference. Materials are kept at the main shop, so only a main-shop count can include them.
+
+**Reports.** The Reports and Sales pages filter by location. With one location chosen, profit and loss leaves out expenses (they are for the whole business), so its net profit is before expenses. With all locations, Reports adds a sales-by-location table (revenue before tax, profit after product cost).
+
+**Not covered yet:** transfers that are sent and received in two steps, a separate price list or catalog per branch, materials at branches, consignment from a branch (it always comes from and goes back to the main shop), and renaming the main shop.
+
+## 19. How to do common things
 
 - **Add a page:** create `src/app/<name>/page.tsx`, start it with `<AppNav title="..." />`, then add it to `navGroups` in `src/components/app-sidebar.tsx`. If it should be restricted, also add its path to `roleCanAccess` in `src/lib/supabase/proxy.ts`.
 - **Add a new kind of data:** write a migration for the table, add a repository function in `src/lib`, add the matching function in `src/lib/demo/store.ts` (and a table in `src/lib/offline/database.ts`), then call the repository function from the page.

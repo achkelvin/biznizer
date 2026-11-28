@@ -83,11 +83,11 @@ export async function getSalePayments(saleId: string): Promise<SalePayment[]> {
   return (data ?? []).map((row) => ({ id: row.id, saleId: row.sale_id, amount: Number(row.amount), method: row.payment_method, paidAt: row.paid_at, shiftId: row.shift_id }));
 }
 
-/** A customer paying (part of) what they still owe on a sale. Counted in the open shift. */
-export async function recordSalePayment(saleId: string, amount: number, method: PaymentMethod) {
+/** A customer paying (part of) what they still owe on a sale. Counted in the shift open at the shop it is taken at ("" is the main shop). */
+export async function recordSalePayment(saleId: string, amount: number, method: PaymentMethod, locationId = "") {
   if (!(amount > 0)) throw new Error("Enter an amount above zero.");
-  if (isAuthDisabled()) return demoRecordSalePayment(saleId, amount, method);
-  const { error } = await createClient().rpc("record_sale_payment", { target_store_id: requireStore("recording payments"), target_sale_id: saleId, target_amount: amount, target_payment_method: method });
+  if (isAuthDisabled()) return demoRecordSalePayment(saleId, amount, method, locationId);
+  const { error } = await createClient().rpc("record_sale_payment", { target_store_id: requireStore("recording payments"), target_sale_id: saleId, target_amount: amount, target_payment_method: method, ...(locationId ? { target_location_id: locationId } : {}) });
   if (error) throw error;
 }
 

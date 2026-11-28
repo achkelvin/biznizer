@@ -10,6 +10,7 @@ import type { CatalogProduct } from "@/lib/catalog/types";
 import { createCustomer, DEFAULT_LOYALTY, getCustomers, getLoyaltySettings, maxRedeemable, pointsEarned, type Customer, type LoyaltySettings } from "@/lib/customers/repository";
 import { offlineDatabase } from "@/lib/offline/database";
 import { getPartners, type Partner } from "@/lib/partners/repository";
+import { getDeviceLocationId, getLocations, getLocationStock, MAIN_SHOP, setDeviceLocationId, stockAt, usableDeviceLocation, type Location, type LocationStockRow } from "@/lib/locations/repository";
 import { getPriceLevels, levelPrice, type PriceLevel } from "@/lib/price-lists/repository";
 import { bestPromo, DEFAULT_STAMPS, fullCards, getPromos, getStampSettings, promoPrice, stampsEarned, type ProductPromo, type StampSettings } from "@/lib/promos/repository";
 import { customerPriceLevelId, getTiers, memberDiscountPct, tierOf, type CustomerTier } from "@/lib/tiers/repository";
@@ -34,7 +35,13 @@ const stepClass = "flex h-7 w-7 items-center justify-center rounded-lg border bo
 export default function PointOfSale() {
   const router = useRouter();
   const { currency, formatMoney, formatDate, paymentLabel, parseInput, t, tx } = useLocale();
-  const [products, setProducts] = useState<CatalogProduct[]>([]);
+  const [catalog, setCatalog] = useState<CatalogProduct[]>([]);
+  // Branches, their stock, and the shop this device's till sells at ("" is the main shop).
+  const [locations, setLocations] = useState<Location[]>([]);
+  const [stockRows, setStockRows] = useState<LocationStockRow[]>([]);
+  const [locationId, setLocationId] = useState(MAIN_SHOP);
+  // The catalog with each product's stock at this till's shop, not the total.
+  const products = useMemo(() => catalog.map((product) => ({ ...product, stock: stockAt(product.id, product.stock, locationId, stockRows) })), [catalog, locationId, stockRows]);
   const [bundles, setBundles] = useState<Bundle[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -118,13 +125,13 @@ export default function PointOfSale() {
     const updateConnection = () => setIsOnline(window.navigator.onLine);
     const loadCatalog = async () => {
       const cachedCatalog = await getCachedCatalog();
-      setProducts(cachedCatalog);
+      setCatalog(cachedCatalog);
       setCatalogStatus("cached");
 
       if (window.navigator.onLine) {
         try {
           const liveCatalog = await refreshCatalog();
-          setProducts(liveCatalog);
+          setCatalog(liveCatalog);
           setCatalogStatus("ready");
         } catch {
           // Cached catalog remains available when the network or Supabase is unavailable.
@@ -133,7 +140,7 @@ export default function PointOfSale() {
     };
     // Bundles and customers are extras: if they cannot load (offline), the till still sells products.
     const loadExtras = async () => {
-      const [bundleRows, customerRows, loyaltyRow, settingsRow, voucherRows, shiftRow, heldRows, tierRows, levelRows, promoRows, stampRow, partnerRows] = await Promise.allSettled([getBundles(), getCustomers(), getLoyaltySettings(), getStoreSettings(), getVouchers(), getOpenShift(), offlineDatabase.heldSales.orderBy("createdAt").toArray(), getTiers(), getPriceLevels(), getPromos(), getStampSettings(), getPartners()]);
+      const [bundleRows, customerRows, loyaltyRow, settingsRow, voucherRows, shiftRow, heldRows, tierRows, levelRows, promoRows, stampRow, partnerRows, locationRows, locationStock] = await Promise.allSettled([getBundles(), getCustomers(), getLoyaltySettings(), getStoreSettings(), getVouchers(), getOpenShift(getDeviceLocationId()), offlineDatabase.heldSales.orderBy("createdAt").toArray(), getTiers(), getPriceLevels(), getPromos(), getStampSettings(), getPartners(), getLocations(), getLocationStock()]);
       if (bundleRows.status === "fulfilled") setBundles(bundleRows.value.filter((bundle) => bundle.active));
       if (customerRows.status === "fulfilled") setCustomers(customerRows.value);
       if (loyaltyRow.status === "fulfilled") setLoyalty(loyaltyRow.value);
@@ -146,6 +153,11 @@ export default function PointOfSale() {
       if (promoRows.status === "fulfilled") setPromos(promoRows.value);
       if (stampRow.status === "fulfilled") setStampRules(stampRow.value);
       if (partnerRows.status === "fulfilled") setPartners(partnerRows.value.filter((partner) => partner.active));
+      if (locationRows.status === "fulfilled") {
+        setLocations(locationRows.value);
+        setLocationId(usableDeviceLocation(locationRows.value));
+      }
+      if (locationStock.status === "fulfilled") setStockRows(locationStock.value);
     };
 
     updateConnection();
@@ -168,6 +180,8 @@ export default function PointOfSale() {
   }, [refreshQueuedCount, syncPendingSales]);
 
   const customer = customers.find((row) => row.id === customerId) ?? null;
+  // Shops that can have a till here: switched-on branches. Warehouses do not sell.
+  const branches = locations.filter((location) => location.kind === "branch" && location.active);
   // The bigger of the customer's own discount and their tier's.
   const memberPct = memberDiscountPct(customer, tiers);
   const memberTier = tierOf(customer, tiers);
@@ -273,6 +287,14 @@ export default function PointOfSale() {
     }));
   }
 
+  /** Sets the shop this device sells at: its stock and its shift. Kept on this device. */
+  function chooseLocation(id: string) {
+    setLocationId(id);
+    setDeviceLocationId(id);
+    setOpenShift(null);
+    void getOpenShift(id).then(setOpenShift).catch(() => undefined);
+  }
+
   /** Picks the customer, and the price list of their tier. */
   function chooseCustomer(id: string, list: Customer[] = customers) {
     setCustomerId(id);
@@ -318,6 +340,7 @@ export default function PointOfSale() {
       paid: !payLater,
       dueOn: dueOn || null,
       partnerId: partnerId || null,
+      locationId: locationId || null,
     });
     setSaleStatus(isOnline ? text("Recording sale...", "Mencatat penjualan...") : text("Saving sale offline...", "Menyimpan penjualan offline..."));
 
@@ -340,7 +363,8 @@ export default function PointOfSale() {
       // Points and stamp balances changed; refresh them for the next sale.
       void getCustomers().then(setCustomers).catch(() => undefined);
       // Show the new stock levels straight away; if this fails the sale is still recorded.
-      void refreshCatalog().then(setProducts).catch(() => undefined);
+      void refreshCatalog().then(setCatalog).catch(() => undefined);
+      void getLocationStock().then(setStockRows).catch(() => undefined);
     } catch {
       await offlineDatabase.pendingSales.put({
         id: payload.saleId,
@@ -458,7 +482,15 @@ export default function PointOfSale() {
 
           <div className="mb-5 flex items-end justify-between gap-4">
             <div>
-              <p className="text-sm text-muted">{t("Main store", "Toko utama")}</p>
+              {branches.length > 0 ? (
+                <label className="flex items-center gap-2 text-sm text-muted">
+                  {t("Selling at", "Berjualan di")}
+                  <select className="field px-2 py-1 text-sm font-semibold text-ink outline-none" value={locationId || "main"} onChange={(event) => chooseLocation(event.target.value === "main" ? MAIN_SHOP : event.target.value)}>
+                    <option value="main">{t("Main shop", "Toko utama")}</option>
+                    {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+                  </select>
+                </label>
+              ) : <p className="text-sm text-muted">{t("Main shop", "Toko utama")}</p>}
               <h2 className="mt-1 text-3xl font-semibold tracking-tight text-ink">{t("Choose a product", "Pilih produk")}</h2>
             </div>
             <span className="rounded-full bg-brand-soft px-2.5 py-1 text-xs font-medium text-brand-strong">{products.length} {t("available", "tersedia")}</span>

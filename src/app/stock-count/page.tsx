@@ -7,8 +7,10 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { AppNav } from "@/components/top-nav";
 import { refreshCatalog } from "@/lib/catalog/repository";
 import { text, useLocale, type Text } from "@/lib/locale";
-import { getMaterials } from "@/lib/materials/repository";
-import { countSummary, getStockCounts, startStockCount, type LiveStock, type StockCount } from "@/lib/stock-counts/repository";
+import type { CatalogProduct } from "@/lib/catalog/types";
+import { getLocations, getLocationStock, MAIN_SHOP, type Location, type LocationStockRow } from "@/lib/locations/repository";
+import { getMaterials, type Material } from "@/lib/materials/repository";
+import { countSummary, getStockCounts, liveStockAt, startStockCount, type StockCount } from "@/lib/stock-counts/repository";
 import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
 
 export default function StockCountsPage() {
@@ -17,21 +19,22 @@ export default function StockCountsPage() {
   const [role, setRole] = useState<StoreRole | null>(null);
   const [roleLoaded, setRoleLoaded] = useState(false);
   const [counts, setCounts] = useState<StockCount[]>([]);
-  const [live, setLive] = useState<LiveStock>(new Map());
+  // What open counts are compared with: stock now at each count's place.
+  const [sources, setSources] = useState<{ catalog: CatalogProduct[]; materials: Material[]; rows: LocationStockRow[] }>({ catalog: [], materials: [], rows: [] });
+  const [locations, setLocations] = useState<Location[]>([]);
   const [itemTotals, setItemTotals] = useState({ products: 0, materials: 0 });
-  const [form, setForm] = useState({ name: "", products: true, materials: true });
+  // locationId "" is the main shop.
+  const [form, setForm] = useState({ name: "", products: true, materials: true, locationId: MAIN_SHOP });
   const [status, setStatus] = useState<Text>(text("Loading stock counts...", "Memuat stok opname..."));
   const [isSaving, setIsSaving] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [currentRole, rows, catalog, materials] = await Promise.all([getCurrentUserRole(), getStockCounts(), refreshCatalog(), getMaterials()]);
+      const [currentRole, rows, catalog, materials, locationRows, stockRows] = await Promise.all([getCurrentUserRole(), getStockCounts(), refreshCatalog(), getMaterials(), getLocations(), getLocationStock()]);
       setRole(currentRole);
       setCounts(rows);
-      setLive(new Map([
-        ...catalog.map((product) => [`product:${product.id}`, { stock: product.stock, cost: product.cost ?? 0 }] as const),
-        ...materials.map((material) => [`material:${material.id}`, { stock: material.stock, cost: material.avgCost }] as const),
-      ]));
+      setSources({ catalog, materials, rows: stockRows });
+      setLocations(locationRows);
       setItemTotals({ products: catalog.length, materials: materials.length });
       setStatus(text(`${rows.length} counts`, `${rows.length} opname`));
     } catch (error) {
@@ -52,7 +55,7 @@ export default function StockCountsPage() {
     setStatus(text("Starting the count...", "Memulai opname..."));
     try {
       const name = form.name.trim() || t(`Stock count ${formatDate(new Date(), { dateStyle: "medium" })}`, `Stok opname ${formatDate(new Date(), { dateStyle: "medium" })}`);
-      const id = await startStockCount(name, { products: form.products, materials: form.materials });
+      const id = await startStockCount(name, { products: form.products, materials: form.materials && !form.locationId }, form.locationId);
       router.push(`/stock-count/${id}`);
     } catch (error) {
       setStatus(error instanceof Error ? text(error.message) : text("Could not start the count.", "Gagal memulai opname."));
@@ -81,13 +84,13 @@ export default function StockCountsPage() {
 
           <div className="space-y-2">
             {counts.length === 0 ? <p className="inset-panel p-6 text-sm text-muted">{t("No stock counts yet. Start one, count the shelves, and finish it to correct the stock.", "Belum ada stok opname. Mulai satu, hitung barang di rak, lalu selesaikan untuk membetulkan stok.")}</p> : counts.map((count) => {
-              const summary = countSummary(count, live);
+              const summary = countSummary(count, liveStockAt(sources.catalog, sources.materials, count.locationId ?? MAIN_SHOP, sources.rows));
               const finished = count.status === "completed";
               return (
                 <Link className="inset-panel block p-4 transition hover:bg-white/70" href={`/stock-count/${count.id}`} key={count.id}>
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="font-semibold text-ink">{count.name}</p>
+                      <p className="font-semibold text-ink">{count.name}{locations.length > 0 ? <span className="font-normal text-muted"> · {count.locationId ? locations.find((location) => location.id === count.locationId)?.name ?? t("Deleted location", "Lokasi terhapus") : t("Main shop", "Toko utama")}</span> : null}</p>
                       <p className="mt-0.5 text-xs text-muted">{finished && count.completedAt ? t(`Finished ${formatDate(count.completedAt)}`, `Selesai ${formatDate(count.completedAt)}`) : t(`Started ${formatDate(count.createdAt)}`, `Dimulai ${formatDate(count.createdAt)}`)}</p>
                     </div>
                     <span className={`pill text-xs ${finished ? "bg-success-soft text-success" : "bg-brand-soft text-brand-strong"}`}>{finished ? t("Finished", "Selesai") : t("Counting", "Sedang dihitung")}</span>
@@ -112,13 +115,23 @@ export default function StockCountsPage() {
               {t("Name", "Nama")}
               <input className="input-field" placeholder={t("e.g. End of November count", "mis. Opname akhir November")} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
             </label>
+            {locations.length > 0 ? (
+              <label className="block text-sm font-semibold text-ink">
+                {t("Where", "Lokasi")}
+                <select className="input-field" value={form.locationId || "main"} onChange={(event) => setForm({ ...form, locationId: event.target.value === "main" ? MAIN_SHOP : event.target.value })}>
+                  <option value="main">{t("Main shop", "Toko utama")}</option>
+                  {locations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
+                </select>
+              </label>
+            ) : null}
             <fieldset className="space-y-2">
               <legend className="text-sm font-semibold text-ink">{t("What to count", "Yang dihitung")}</legend>
               <label className="flex items-center gap-2 text-sm"><input checked={form.products} className="h-4 w-4 accent-[var(--brand)]" type="checkbox" onChange={(event) => setForm({ ...form, products: event.target.checked })} />{t(`Products (${itemTotals.products})`, `Produk (${itemTotals.products})`)}</label>
-              <label className="flex items-center gap-2 text-sm"><input checked={form.materials} className="h-4 w-4 accent-[var(--brand)]" type="checkbox" onChange={(event) => setForm({ ...form, materials: event.target.checked })} />{t(`Materials (${itemTotals.materials})`, `Bahan baku (${itemTotals.materials})`)}</label>
+              <label className="flex items-center gap-2 text-sm"><input checked={form.materials && !form.locationId} className="h-4 w-4 accent-[var(--brand)]" disabled={Boolean(form.locationId)} type="checkbox" onChange={(event) => setForm({ ...form, materials: event.target.checked })} />{t(`Materials (${itemTotals.materials})`, `Bahan baku (${itemTotals.materials})`)}</label>
+              {form.locationId ? <p className="text-xs text-muted">{t("Materials are kept at the main shop, so they are counted there.", "Bahan baku disimpan di toko utama, jadi dihitung di sana.")}</p> : null}
             </fieldset>
           </div>
-          <button className="primary-btn mt-6 w-full py-4" disabled={isSaving || (!form.products && !form.materials)} type="submit">{t("Start counting", "Mulai hitung")}</button>
+          <button className="primary-btn mt-6 w-full py-4" disabled={isSaving || (!form.products && !(form.materials && !form.locationId))} type="submit">{t("Start counting", "Mulai hitung")}</button>
         </form>
       </div>
     </main>

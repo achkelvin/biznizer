@@ -7,6 +7,7 @@ import { refreshCatalog } from "@/lib/catalog/repository";
 import type { CatalogProduct } from "@/lib/catalog/types";
 import { expenseCategoryLabels, getExpensesInRange, type Expense } from "@/lib/expenses/repository";
 import { text, useLocale, type Text } from "@/lib/locale";
+import { getLocations, type Location } from "@/lib/locations/repository";
 import { getProductionBatches, type ProductionBatch } from "@/lib/production/repository";
 import { downloadCsv } from "@/lib/reports/csv";
 import { addDays, buildProfitAndLoss, buildSalesReport, localDateKey, startOfLocalDay } from "@/lib/reports/summary";
@@ -64,6 +65,9 @@ export default function ReportsPage() {
   const [batches, setBatches] = useState<ProductionBatch[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [status, setStatus] = useState<Text>(text("Loading report...", "Memuat laporan..."));
+  const [locations, setLocations] = useState<Location[]>([]);
+  // "all", "main" (the main shop) or a branch id.
+  const [place, setPlace] = useState("all");
 
   const canView = role === "owner" || role === "manager";
   const formatDay = (dateKey: string) => formatDate(startOfLocalDay(dateKey), { weekday: "short", day: "numeric", month: "short", year: "numeric" });
@@ -94,10 +98,11 @@ export default function ReportsPage() {
     const task = window.setTimeout(() => {
       setStatus(text("Loading report...", "Memuat laporan..."));
       // The range ends at midnight after the last day, so that whole day is included.
-      Promise.all([getSalesInRange(startOfLocalDay(range.from), startOfLocalDay(addDays(range.to, 1))), refreshCatalog(), getProductionBatches(), getExpensesInRange(range.from, range.to)])
-        .then(([saleRows, catalog, batchRows, expenseRows]) => {
+      Promise.all([getSalesInRange(startOfLocalDay(range.from), startOfLocalDay(addDays(range.to, 1))), refreshCatalog(), getProductionBatches(), getExpensesInRange(range.from, range.to), getLocations()])
+        .then(([saleRows, catalog, batchRows, expenseRows, locationRows]) => {
           if (!active) return;
           setSales(saleRows);
+          setLocations(locationRows);
           setProducts(catalog);
           setBatches(batchRows);
           setExpenses(expenseRows);
@@ -108,10 +113,23 @@ export default function ReportsPage() {
     return () => { active = false; window.clearTimeout(task); };
   }, [canView, range]);
 
-  const report = useMemo(() => (range ? buildSalesReport(sales, range.from, range.to) : null), [range, sales]);
-  const pnl = useMemo(() => (report ? buildProfitAndLoss(report, expenses) : null), [expenses, report]);
+  // One location's sales, or all of them. Expenses belong to the whole business, so only "all" counts them.
+  const shownSales = useMemo(() => (place === "all" ? sales : sales.filter((sale) => (sale.locationId ?? "main") === place)), [place, sales]);
+  const report = useMemo(() => (range ? buildSalesReport(shownSales, range.from, range.to) : null), [range, shownSales]);
+  const pnl = useMemo(() => (report ? buildProfitAndLoss(report, place === "all" ? expenses : []) : null), [expenses, place, report]);
+  const placeName = (id: string | null | undefined) => (id ? locations.find((location) => location.id === id)?.name ?? t("Deleted location", "Lokasi terhapus") : t("Main shop", "Toko utama"));
+  // Revenue (before tax), cost and profit for each place that sold something.
+  const byLocation = useMemo(() => {
+    const rows = new Map<string, { id: string | null; transactions: number; revenue: number; cost: number }>();
+    for (const sale of sales) {
+      const key = sale.locationId ?? "main";
+      const row = rows.get(key) ?? { id: sale.locationId ?? null, transactions: 0, revenue: 0, cost: 0 };
+      rows.set(key, { ...row, transactions: row.transactions + 1, revenue: row.revenue + sale.total - (sale.tax ?? 0), cost: row.cost + sale.items.reduce((sum, item) => sum + item.quantity * (item.unitCost ?? 0), 0) });
+    }
+    return Array.from(rows.values()).sort((left, right) => right.revenue - left.revenue);
+  }, [sales]);
   // Units sold with no cost recorded make profit look higher than it is, so the report says so.
-  const unitsWithoutCost = useMemo(() => sales.reduce((sum, sale) => sum + sale.items.filter((item) => !item.unitCost).reduce((lineSum, item) => lineSum + item.quantity, 0), 0), [sales]);
+  const unitsWithoutCost = useMemo(() => shownSales.reduce((sum, sale) => sum + sale.items.filter((item) => !item.unitCost).reduce((lineSum, item) => lineSum + item.quantity, 0), 0), [shownSales]);
 
   const stock = useMemo(() => {
     const rows = products.map((product) => ({ ...product, value: product.stock * product.price, costValue: product.stock * (product.cost ?? 0), state: product.stock === 0 ? "Out of stock" : product.stock <= LOW_STOCK_AT ? "Low" : "Healthy" }));
@@ -151,7 +169,13 @@ export default function ReportsPage() {
 
         <div className="no-print flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="text-sm text-muted">{t("Main store", "Toko utama")}</p>
+            {locations.length > 0 ? (
+              <select aria-label={t("Location", "Lokasi")} className="field px-2 py-1 text-sm text-ink outline-none" value={place} onChange={(event) => setPlace(event.target.value)}>
+                <option value="all">{t("All locations", "Semua lokasi")}</option>
+                <option value="main">{t("Main shop", "Toko utama")}</option>
+                {locations.filter((location) => location.kind === "branch").map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
+              </select>
+            ) : <p className="text-sm text-muted">{t("Main shop", "Toko utama")}</p>}
             <h2 className="mt-1 text-3xl font-semibold tracking-tight">{range ? (range.from === range.to ? formatDay(range.from) : `${formatDay(range.from)} ${t("to", "s.d.")} ${formatDay(range.to)}`) : t("Choose a period", "Pilih periode")}</h2>
             <p aria-live="polite" className="mt-2 text-sm text-muted">{range ? tx(status) : t("Pick a start date that is on or before the end date.", "Pilih tanggal mulai yang sama atau sebelum tanggal akhir.")}</p>
           </div>
@@ -198,6 +222,7 @@ export default function ReportsPage() {
                 [t("Net profit", "Laba bersih"), money(pnl.netProfit)],
               ])}
             >
+              {place !== "all" ? <p className="mb-4 rounded-2xl bg-white/60 px-4 py-3 text-sm text-muted">{t(`Sales at ${place === "main" ? placeName(null) : placeName(place)} only. Expenses are for the whole business, so they are left out: net profit here is before expenses.`, `Hanya penjualan di ${place === "main" ? placeName(null) : placeName(place)}. Biaya berlaku untuk seluruh usaha, jadi tidak dihitung: laba bersih di sini sebelum biaya.`)}</p> : null}
               {unitsWithoutCost > 0 ? <p className="mb-4 rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-brand-strong">{t(`${unitsWithoutCost} unit(s) were sold with no cost (HPP) recorded, so profit is overstated. Set each product's cost on the Catalog page; later sales will use it.`, `${unitsWithoutCost} unit terjual tanpa HPP, sehingga laba terlihat lebih besar. Isi HPP tiap produk di halaman Katalog; penjualan berikutnya akan memakainya.`)}</p> : null}
               <div className="inset-panel max-w-2xl overflow-hidden text-sm">
                 <div className="flex justify-between px-4 py-3"><span>{t("Revenue", "Pendapatan")}{report.discounts > 0 ? <span className="block text-xs text-muted">{t(`After ${formatMoney(report.discounts)} in discounts and points`, `Setelah diskon dan poin ${formatMoney(report.discounts)}`)}</span> : null}{report.tax > 0 ? <span className="block text-xs text-muted">{t(`Tax collected ${formatMoney(report.tax)} is not counted as revenue`, `Pajak terkumpul ${formatMoney(report.tax)} tidak dihitung sebagai pendapatan`)}</span> : null}</span><span className="font-semibold">{formatMoney(pnl.revenue)}</span></div>
@@ -209,6 +234,31 @@ export default function ReportsPage() {
                 <div className={`flex justify-between border-t border-ink/20 bg-white/60 px-4 py-4 text-base font-semibold ${pnl.netProfit < 0 ? "text-brand-strong" : "text-success"}`}><span>{pnl.netProfit < 0 ? t("Net loss", "Rugi bersih") : t("Net profit", "Laba bersih")} <span className="text-sm font-normal text-muted">· {pnl.netMargin.toFixed(1)}%</span></span><span>{formatMoney(pnl.netProfit)}</span></div>
               </div>
             </ReportSection>
+
+            {locations.length > 0 && place === "all" ? (
+              <ReportSection
+                note={t("Revenue is before tax; profit is revenue minus product cost (HPP), before expenses.", "Pendapatan sebelum pajak; laba adalah pendapatan dikurangi HPP, sebelum biaya.")}
+                title={t("Sales by location", "Penjualan per lokasi")}
+                onExport={() => downloadCsv(fileName("sales-by-location"), [t("Location", "Lokasi"), t("Transactions", "Transaksi"), `${t("Revenue", "Pendapatan")} (${currency})`, `${t("Cost", "HPP")} (${currency})`, `${t("Profit", "Laba")} (${currency})`], byLocation.map((row) => [placeName(row.id), row.transactions, money(row.revenue), money(row.cost), money(row.revenue - row.cost)]))}
+              >
+                <div className="inset-panel overflow-x-auto">
+                  <table className="w-full min-w-[480px] border-collapse text-sm">
+                    <thead><tr className={headClass}><th className={`${cellClass} text-left`}>{t("Location", "Lokasi")}</th><th className={`${cellClass} text-right`}>{t("Transactions", "Transaksi")}</th><th className={`${cellClass} text-right`}>{t("Revenue", "Pendapatan")}</th><th className={`${cellClass} text-right`}>{t("Profit", "Laba")}</th><th className={`${cellClass} text-right`}>{t("Share", "Porsi")}</th></tr></thead>
+                    <tbody>
+                      {byLocation.length === 0 ? <tr><td className="p-6 text-muted" colSpan={5}>{t("No sales in this period.", "Tidak ada penjualan pada periode ini.")}</td></tr> : byLocation.map((row) => (
+                        <tr className="border-b border-ink/10 last:border-0" key={row.id ?? "main"}>
+                          <td className={`${cellClass} font-medium`}>{placeName(row.id)}</td>
+                          <td className={`${cellClass} text-right`}>{row.transactions}</td>
+                          <td className={`${cellClass} text-right font-semibold`}>{formatMoney(row.revenue)}</td>
+                          <td className={`${cellClass} text-right ${row.revenue - row.cost < 0 ? "text-brand-strong" : ""}`}>{formatMoney(row.revenue - row.cost)}</td>
+                          <td className={`${cellClass} text-right text-muted`}>{report.revenue > 0 ? `${((row.revenue / report.revenue) * 100).toFixed(1)}%` : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </ReportSection>
+            ) : null}
 
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,0.6fr)]">
               <ReportSection

@@ -7,6 +7,7 @@ import { FormEvent, use, useCallback, useEffect, useState } from "react";
 import { AppNav } from "@/components/top-nav";
 import { getCustomers } from "@/lib/customers/repository";
 import { getSalePayments, recordSalePayment } from "@/lib/debts/repository";
+import { getDeviceLocationId } from "@/lib/locations/repository";
 import { canEditDocument, deleteInvoice, documentTotals, getInvoice, invoiceFromQuote, issueInvoice, saveInvoice, setQuoteStatus, type InvoiceView, type QuoteStatus } from "@/lib/invoices/repository";
 import { text, useLocale, type Text } from "@/lib/locale";
 import { localDateKey } from "@/lib/reports/summary";
@@ -139,7 +140,7 @@ export default function InvoicePage({ params }: { params: Promise<{ invoiceId: s
     event.preventDefault();
     if (!paying || !current.saleId) return;
     const saleId = current.saleId;
-    void act(text("Saving payment...", "Menyimpan pembayaran..."), text("Payment recorded", "Pembayaran tercatat"), () => recordSalePayment(saleId, parseInput(paying.amount), paying.method));
+    void act(text("Saving payment...", "Menyimpan pembayaran..."), text("Payment recorded", "Pembayaran tercatat"), () => recordSalePayment(saleId, parseInput(paying.amount), paying.method, getDeviceLocationId()));
   }
 
   const hasPhone = Boolean(whatsappNumber(phone));

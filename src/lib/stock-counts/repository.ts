@@ -7,6 +7,7 @@
 
 import { demoCompleteStockCount, demoDeleteStockCount, demoGetStockCount, demoGetStockCounts, demoSaveStockCount, demoStartStockCount } from "@/lib/demo/store";
 import { getStoreId, isAuthDisabled } from "@/lib/env";
+import { stockAt, type LocationStockRow } from "@/lib/locations/repository";
 import { createClient } from "@/lib/supabase/client";
 
 export type StockItemKind = "product" | "material";
@@ -32,6 +33,8 @@ export type StockCount = {
   status: "counting" | "completed";
   createdAt: string;
   completedAt: string | null;
+  /** The branch or warehouse counted. Null or missing is the main shop. */
+  locationId?: string | null;
   lines: StockCountLine[];
 };
 
@@ -39,6 +42,14 @@ export type StockCount = {
 export type LiveStock = Map<string, { stock: number; cost: number }>;
 
 export const lineKey = (line: Pick<StockCountLine, "itemKind" | "itemId">) => `${line.itemKind}:${line.itemId}`;
+
+/** Stock now at the place being counted ("" is the main shop), for an open count. Materials are only at the main shop. */
+export function liveStockAt(products: Array<{ id: string; stock: number; cost?: number | null }>, materials: Array<{ id: string; stock: number; avgCost: number }>, locationId: string, rows: LocationStockRow[]): LiveStock {
+  return new Map([
+    ...products.map((product) => [`product:${product.id}`, { stock: stockAt(product.id, product.stock, locationId, rows), cost: product.cost ?? 0 }] as const),
+    ...(locationId ? [] : materials.map((material) => [`material:${material.id}`, { stock: material.stock, cost: material.avgCost }] as const)),
+  ]);
+}
 
 /** Materials are counted to three decimals (ml, g), products in whole units. */
 const roundQuantity = (value: number) => Math.round(value * 1000) / 1000;
@@ -80,7 +91,7 @@ function requireStore(action: string) {
   return storeId;
 }
 
-const SELECT = "id, name, status, created_at, completed_at, stock_count_lines(id, item_kind, product_id, material_id, item_name, unit, counted, system_qty, unit_cost)";
+const SELECT = "id, name, status, created_at, completed_at, location_id, stock_count_lines(id, item_kind, product_id, material_id, item_name, unit, counted, system_qty, unit_cost)";
 
 type StockCountRow = {
   id: string;
@@ -88,6 +99,7 @@ type StockCountRow = {
   status: StockCount["status"];
   created_at: string;
   completed_at: string | null;
+  location_id?: string | null;
   stock_count_lines: Array<{ id: string; item_kind: StockItemKind; product_id: string | null; material_id: string | null; item_name: string; unit: string; counted: number | string | null; system_qty: number | string | null; unit_cost: number | string | null }>;
 };
 
@@ -105,6 +117,7 @@ function fromRow(row: StockCountRow): StockCount {
     status: row.status,
     createdAt: row.created_at,
     completedAt: row.completed_at,
+    locationId: row.location_id ?? null,
     lines: sortLines(row.stock_count_lines.map((line) => ({
       id: line.id,
       itemKind: line.item_kind,
@@ -138,10 +151,12 @@ export async function getStockCount(countId: string): Promise<StockCount | null>
 }
 
 /** Starts a count of every active product and/or every material. Returns its id. */
-export async function startStockCount(name: string, scope: { products: boolean; materials: boolean }): Promise<string> {
+/** Starts a count of one place's shelves ("" is the main shop). Materials are only counted at the main shop. */
+export async function startStockCount(name: string, scope: { products: boolean; materials: boolean }, locationId = ""): Promise<string> {
   if (!scope.products && !scope.materials) throw new Error("Choose products, materials or both.");
-  if (isAuthDisabled()) return demoStartStockCount(name.trim(), scope.products, scope.materials);
-  const { data, error } = await createClient().rpc("start_stock_count", { target_store_id: requireStore("counting stock"), target_name: name.trim(), target_products: scope.products, target_materials: scope.materials });
+  if (locationId && scope.materials) throw new Error("Materials are kept at the main shop: count them there.");
+  if (isAuthDisabled()) return demoStartStockCount(name.trim(), scope.products, scope.materials, locationId);
+  const { data, error } = await createClient().rpc("start_stock_count", { target_store_id: requireStore("counting stock"), target_name: name.trim(), target_products: scope.products, target_materials: scope.materials, ...(locationId ? { target_location_id: locationId } : {}) });
   if (error) throw error;
   return data as string;
 }

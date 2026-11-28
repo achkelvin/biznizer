@@ -20,6 +20,7 @@ import type { PayrollRun } from "@/lib/staff/payroll";
 import type { ProductPromo, StampSettings } from "@/lib/promos/repository";
 import type { Partner, PartnerPayout } from "@/lib/partners/repository";
 import type { Consignment } from "@/lib/consignment/repository";
+import type { Location, LocationStockRow, StockTransfer } from "@/lib/locations/repository";
 import type { ProductionBatch } from "@/lib/production/repository";
 import type { SaleDetail } from "@/lib/sales/history";
 import type { HeldSale, SalePayload } from "@/lib/sales/repository";
@@ -74,6 +75,10 @@ export class BiznizerDatabase extends Dexie {
   // The expense a payout made, so deleting that expense takes the payout back too.
   demoPartnerPayouts!: EntityTable<PartnerPayout & { expenseId: string | null }, "id">;
   demoConsignments!: EntityTable<Consignment, "id">;
+  demoLocations!: EntityTable<Location, "id">;
+  // One row per branch or warehouse and product; id is "locationId:productId". The main shop has the rest.
+  demoLocationStock!: EntityTable<LocationStockRow & { id: string }, "id">;
+  demoTransfers!: EntityTable<StockTransfer, "id">;
   // Sales put aside at the POS. Kept on this device in both modes.
   heldSales!: EntityTable<HeldSale, "id">;
 
@@ -166,6 +171,11 @@ export class BiznizerDatabase extends Dexie {
       demoPartnerPayouts: "id, partnerId",
       // Each consignment keeps its lines and moves inside it.
       demoConsignments: "id, createdAt",
+    });
+    this.version(18).stores({
+      demoLocations: "id, name",
+      demoLocationStock: "id, locationId, productId",
+      demoTransfers: "id, createdAt",
     });
   }
 }

@@ -66,6 +66,8 @@ const navGroups: NavGroup[] = [
       { href: "/inventory", label: ["Inventory", "Stok"], roles: MANAGERS, icon: <Icon><path d="m3 8 9-5 9 5v8l-9 5-9-5z" /><path d="m3 8 9 5 9-5M12 13v8" /></Icon> },
       { href: "/stock-count", label: ["Stock count", "Stok opname"], roles: MANAGERS, icon: <Icon><rect height="17" rx="2" width="12" x="6" y="4" /><path d="M9.5 4V3h5v1M9 12.5l2 2 4-4.5" /></Icon> },
       { href: "/consignment", label: ["Consignment", "Konsinyasi"], roles: MANAGERS, icon: <Icon><rect height="10" rx="1.5" width="10" x="3" y="10" /><path d="M3 14h10M8 10V7.5A3.5 3.5 0 0 1 11.5 4H19M16 1.5 19 4l-3 2.5" /></Icon> },
+      { href: "/locations", label: ["Locations", "Lokasi"], roles: MANAGERS, icon: <Icon><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z" /><circle cx="12" cy="10" r="2.3" /></Icon> },
+      { href: "/transfers", label: ["Transfers", "Transfer stok"], roles: MANAGERS, icon: <Icon><path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5" /></Icon> },
       { href: "/pricing", label: ["Pricing", "Harga"], roles: MANAGERS, icon: <Icon><rect height="18" rx="2.5" width="14" x="5" y="3" /><path d="M9 7h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01" /></Icon> },
       { href: "/price-lists", label: ["Price lists", "Daftar harga"], roles: MANAGERS, icon: <Icon><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" /></Icon> },
       { href: "/materials", label: ["Materials", "Bahan baku"], roles: MANAGERS, icon: <Icon><path d="M9 3h6M10 3v4.5a5 5 0 1 0 4 0V3" /><path d="M8.5 14h7" /></Icon> },

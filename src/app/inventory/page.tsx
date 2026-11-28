@@ -6,9 +6,11 @@ import { AppNav } from "@/components/top-nav";
 import { text, useLocale, type Text } from "@/lib/locale";
 import { refreshCatalog } from "@/lib/catalog/repository";
 import { adjustInventory, getInventoryMovements, type InventoryMovement } from "@/lib/inventory/repository";
+import { getLocations, getLocationStock, MAIN_SHOP, stockAt, type Location, type LocationStockRow } from "@/lib/locations/repository";
 import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
 
-const emptyForm = { productId: "", quantityDelta: "", reason: "manual_adjustment", reference: "" };
+// locationId "" is the main shop.
+const emptyForm = { productId: "", quantityDelta: "", reason: "manual_adjustment", reference: "", locationId: MAIN_SHOP };
 
 // What each adjustment reason is called on screen. The stored value stays the key.
 const reasonLabels: Record<string, Text> = {
@@ -33,6 +35,8 @@ export default function InventoryPage() {
   const [role, setRole] = useState<StoreRole | null>(null);
   const [products, setProducts] = useState<Array<{ id: string; name: string; stock: number }>>([]);
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
+  const [locations, setLocations] = useState<Location[]>([]);
+  const [stockRows, setStockRows] = useState<LocationStockRow[]>([]);
   const [form, setForm] = useState(emptyForm);
   const [status, setStatus] = useState<Text>(text("Loading inventory...", "Memuat stok..."));
 
@@ -40,11 +44,15 @@ export default function InventoryPage() {
 
   async function loadInventory() {
     try {
-      const [catalog, currentRole, movementRows] = await Promise.all([
+      const [catalog, currentRole, movementRows, locationRows, locationStock] = await Promise.all([
         refreshCatalog(),
         getCurrentUserRole(),
         getInventoryMovements(),
+        getLocations(),
+        getLocationStock(),
       ]);
+      setLocations(locationRows);
+      setStockRows(locationStock);
       setRole(currentRole);
       setProducts(catalog.map((product) => ({ id: product.id, name: product.name, stock: product.stock })));
       setMovements(movementRows);
@@ -61,7 +69,7 @@ export default function InventoryPage() {
     if (!form.productId || !form.quantityDelta) return;
     try {
       setStatus(text("Updating inventory...", "Memperbarui stok..."));
-      await adjustInventory(form.productId, Number(form.quantityDelta), form.reason, form.reference.trim() || undefined);
+      await adjustInventory(form.productId, Number(form.quantityDelta), form.reason, form.reference.trim() || undefined, form.locationId);
       setForm(emptyForm);
       await loadInventory();
       setStatus(text("Inventory updated.", "Stok diperbarui."));
@@ -70,6 +78,14 @@ export default function InventoryPage() {
     }
   }
 
+
+  const placeName = (id: string | null | undefined) => (id ? locations.find((location) => location.id === id)?.name ?? t("Deleted location", "Lokasi terhapus") : t("Main shop", "Toko utama"));
+  /** "Main shop 5 · Kemang 3": where a product's stock is, when there is more than one place. */
+  const spread = (product: { id: string; stock: number }) => [{ id: MAIN_SHOP }, ...locations]
+    .map((place) => ({ id: place.id, units: stockAt(product.id, product.stock, place.id, stockRows) }))
+    .filter((place) => place.units !== 0 || place.id === MAIN_SHOP)
+    .map((place) => `${placeName(place.id)} ${place.units}`)
+    .join(" · ");
 
   if (role !== "owner" && role !== "manager") {
     return <main className="min-h-full min-w-0 flex-1 text-ink"><AppNav title={t("Inventory", "Stok")} /><div className="mx-auto max-w-2xl p-6 sm:p-10"><p className="rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-brand-strong">{t("This inventory workspace is restricted to managers and owners.", "Halaman stok hanya untuk manajer dan pemilik.")}</p></div></main>;
@@ -107,6 +123,7 @@ export default function InventoryPage() {
                 <div className="grid grid-cols-[1fr_100px_120px] items-center border-b border-ink/10 px-5 py-4 last:border-0" key={product.id}>
                   <div>
                     <p className="font-semibold text-ink">{product.name}</p>
+                    {locations.length > 0 ? <p className="mt-1 text-xs text-muted">{spread(product)}</p> : null}
                   </div>
                   <span className="text-sm text-muted">{product.stock}</span>
                   <span className={`text-right text-sm font-semibold ${product.stock <= 5 ? "text-brand-strong" : "text-success"}`}>
@@ -127,7 +144,7 @@ export default function InventoryPage() {
                   <div className="flex items-center justify-between gap-4 border-b border-ink/10 pb-3 last:border-0" key={movement.id}>
                     <div>
                       <p className="font-semibold text-ink">{movement.productName}</p>
-                      <p className="text-xs text-muted">{reasonLabels[movement.reason] ?? consignmentReasonLabels[movement.reason] ? tx(reasonLabels[movement.reason] ?? consignmentReasonLabels[movement.reason]) : movement.reason}{movement.reference ? ` · ${movement.reference}` : ""}</p>
+                      <p className="text-xs text-muted">{reasonLabels[movement.reason] ?? consignmentReasonLabels[movement.reason] ? tx(reasonLabels[movement.reason] ?? consignmentReasonLabels[movement.reason]) : movement.reason}{movement.reference ? ` · ${movement.reference}` : ""}{locations.length > 0 ? ` · ${placeName(movement.locationId)}` : ""}</p>
                     </div>
                     <div className="text-right">
                       <p className={`font-semibold ${movement.quantityDelta > 0 ? "text-success" : "text-brand-strong"}`}>
@@ -154,6 +171,16 @@ export default function InventoryPage() {
                 {products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
               </select>
             </label>
+
+            {locations.length > 0 ? (
+              <label className="block text-sm font-semibold text-ink">
+                {t("Where", "Lokasi")}
+                <select className="input-field" value={form.locationId || "main"} onChange={(event) => setForm({ ...form, locationId: event.target.value === "main" ? MAIN_SHOP : event.target.value })}>
+                  <option value="main">{t("Main shop", "Toko utama")}</option>
+                  {locations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
+                </select>
+              </label>
+            ) : null}
 
             <label className="block text-sm font-semibold text-ink">
               {t("Quantity change", "Perubahan jumlah")}

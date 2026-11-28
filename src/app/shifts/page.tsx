@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 
 import { AppNav } from "@/components/top-nav";
 import { text, useLocale, type Text } from "@/lib/locale";
+import { getLocations, MAIN_SHOP, setDeviceLocationId, usableDeviceLocation, type Location } from "@/lib/locations/repository";
 import { PAYMENT_METHODS } from "@/lib/sales/repository";
 import { addCashMove, closeShift, getOpenShift, getShiftDetail, getShifts, openShift, summarizeShift, type Shift, type ShiftDetail } from "@/lib/shifts/repository";
 
@@ -17,10 +18,17 @@ export default function ShiftsPage() {
   const [close, setClose] = useState({ counted: "", note: "" });
   const [isSaving, setIsSaving] = useState(false);
   const [status, setStatus] = useState<Text>(text("Loading shifts...", "Memuat shift..."));
+  // Each shop has its own till. This device's shop is chosen here or on the POS ("" is the main shop).
+  const [locations, setLocations] = useState<Location[]>([]);
+  const [locationId, setLocationId] = useState<string | null>(null);
 
-  const load = useCallback(async (message?: Text) => {
+  const load = useCallback(async (message?: Text, place?: string) => {
     try {
-      const [open, shifts] = await Promise.all([getOpenShift(), getShifts()]);
+      const rows = await getLocations();
+      const here = place ?? usableDeviceLocation(rows);
+      setLocations(rows);
+      setLocationId(here);
+      const [open, shifts] = await Promise.all([getOpenShift(here), getShifts()]);
       setCurrent(open ? await getShiftDetail(open.id) : null);
       setHistory(shifts.filter((shift) => shift.closedAt));
       setStatus(message ?? (open ? text("Shift open", "Shift dibuka") : text("No shift open", "Belum ada shift")));
@@ -39,7 +47,7 @@ export default function ShiftsPage() {
     setStatus(working);
     try {
       await action();
-      await load(done);
+      await load(done, locationId ?? undefined);
       return true;
     } catch (error) {
       setStatus(error instanceof Error ? text(error.message) : text("Something went wrong.", "Terjadi kesalahan."));
@@ -51,19 +59,28 @@ export default function ShiftsPage() {
 
   async function handleOpen(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (await run(text("Opening shift...", "Membuka shift..."), text("Shift opened", "Shift dibuka"), () => openShift(openingCash ? parseInput(openingCash) : 0))) setOpeningCash("");
+    if (await run(text("Opening shift...", "Membuka shift..."), text("Shift opened", "Shift dibuka"), () => openShift(openingCash ? parseInput(openingCash) : 0, locationId ?? MAIN_SHOP))) setOpeningCash("");
   }
 
   async function handleMove(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const amount = parseInput(move.amount) * (move.direction === "out" ? -1 : 1);
-    if (await run(text("Recording cash...", "Mencatat kas..."), text("Cash recorded", "Kas tercatat"), () => addCashMove(amount, move.reason))) setMove({ direction: move.direction, amount: "", reason: "" });
+    if (await run(text("Recording cash...", "Mencatat kas..."), text("Cash recorded", "Kas tercatat"), () => addCashMove(amount, move.reason, locationId ?? MAIN_SHOP))) setMove({ direction: move.direction, amount: "", reason: "" });
   }
 
   async function handleClose(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (await run(text("Closing shift...", "Menutup shift..."), text("Shift closed", "Shift ditutup"), () => closeShift(parseInput(close.counted), close.note))) setClose({ counted: "", note: "" });
+    if (await run(text("Closing shift...", "Menutup shift..."), text("Shift closed", "Shift ditutup"), () => closeShift(parseInput(close.counted), close.note, locationId ?? MAIN_SHOP))) setClose({ counted: "", note: "" });
   }
+
+  function chooseLocation(id: string) {
+    setDeviceLocationId(id);
+    setSelected(null);
+    void load(undefined, id);
+  }
+
+  const branches = locations.filter((location) => location.kind === "branch" && location.active);
+  const placeName = (id: string | null) => (id ? locations.find((location) => location.id === id)?.name ?? t("Deleted location", "Lokasi terhapus") : t("Main shop", "Toko utama"));
 
   async function showShift(shift: Shift) {
     try {
@@ -134,7 +151,18 @@ export default function ShiftsPage() {
               <p className="text-sm text-muted">{current ? t(`Opened ${formatDate(current.shift.openedAt)}`, `Dibuka ${formatDate(current.shift.openedAt)}`) : t("Start of day", "Awal hari")}</p>
               <h2 className="mt-1 text-3xl font-semibold tracking-tight">{current ? t("Current shift", "Shift berjalan") : t("No shift open", "Belum ada shift")}</h2>
             </div>
-            <span aria-live="polite" className="pill bg-brand-soft text-brand-strong">{tx(status)}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              {branches.length > 0 ? (
+                <label className="flex items-center gap-2 text-sm text-muted">
+                  {t("Till at", "Kasir di")}
+                  <select className="field px-2 py-1 text-sm font-semibold text-ink outline-none" value={locationId || "main"} onChange={(event) => chooseLocation(event.target.value === "main" ? MAIN_SHOP : event.target.value)}>
+                    <option value="main">{t("Main shop", "Toko utama")}</option>
+                    {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+                  </select>
+                </label>
+              ) : null}
+              <span aria-live="polite" className="pill bg-brand-soft text-brand-strong">{tx(status)}</span>
+            </div>
           </div>
           {current ? recap(current) : <p className="inset-panel p-6 text-sm leading-6 text-muted">{t("Open a shift with the cash already in the drawer. Every sale and payment taken until you close it is counted here, and closing compares what you count with what should be there.", "Buka shift dengan uang yang sudah ada di laci. Semua penjualan dan pembayaran sampai shift ditutup dihitung di sini, dan saat menutup, hitungan Anda dibandingkan dengan yang seharusnya.")}</p>}
 
@@ -144,7 +172,7 @@ export default function ShiftsPage() {
               const difference = (shift.countedCash ?? 0) - (shift.expectedCash ?? 0);
               return (
                 <button className={`inset-panel flex w-full items-center justify-between gap-3 p-3 text-left text-sm hover:bg-white/70 ${selected?.shift.id === shift.id ? "ring-2 ring-brand/40" : ""}`} key={shift.id} onClick={() => void showShift(shift)} type="button">
-                  <span>{formatDate(shift.openedAt)}<span className="block text-xs text-muted">{t("closed", "ditutup")} {formatDate(shift.closedAt ?? shift.openedAt, { timeStyle: "short" })}</span></span>
+                  <span>{formatDate(shift.openedAt)}<span className="block text-xs text-muted">{t("closed", "ditutup")} {formatDate(shift.closedAt ?? shift.openedAt, { timeStyle: "short" })}{locations.length > 0 ? ` · ${placeName(shift.locationId)}` : ""}</span></span>
                   <span className={`text-right font-semibold ${Math.abs(difference) < 1 ? "text-success" : "text-brand-strong"}`}>{Math.abs(difference) < 1 ? t("Matches", "Cocok") : `${difference < 0 ? "−" : "+"}${formatMoney(Math.abs(difference))}`}</span>
                 </button>
               );

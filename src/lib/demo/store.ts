@@ -23,6 +23,7 @@ import type { PriceLevel } from "@/lib/price-lists/repository";
 import { DEFAULT_STAMPS, stampsEarned, type ProductPromo, type PromoInput, type StampSettings } from "@/lib/promos/repository";
 import { commissionFor, type Partner, type PartnerInput, type PartnerPayout, type PartnerSale, type PayoutInput } from "@/lib/partners/repository";
 import { lineLeft, type Consignment, type ConsignmentInput, type LineQuantity } from "@/lib/consignment/repository";
+import { MAIN_SHOP, type Location, type LocationInput, type LocationStockRow, type StockTransfer, type TransferInput } from "@/lib/locations/repository";
 import type { AccountingSources, ManualEntry } from "@/lib/accounting/journal";
 import { DEFAULT_PAY, type Attendance, type AttendanceInput, type Staff, type StaffInput, type StaffPay } from "@/lib/staff/repository";
 import type { PayrollRun, Payslip } from "@/lib/staff/payroll";
@@ -91,6 +92,7 @@ export async function demoUpdateProduct(productId: string, changes: CatalogProdu
 /** Past sales keep their own copy of the product name, so receipts still read correctly. */
 export async function demoDeleteProduct(productId: string) {
   await db.demoProducts.delete(productId);
+  await db.demoLocationStock.where("productId").equals(productId).delete();
 }
 
 async function assertCategoryNameFree(name: string, exceptCategoryId?: string) {
@@ -117,7 +119,7 @@ export async function demoDeleteCategory(categoryId: string) {
 // ---------- Sales ----------
 
 export async function demoRecordSale(payload: SalePayload) {
-  await db.transaction("rw", [db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoStampSettings, db.demoVouchers, db.demoShifts, db.demoPayments, db.demoPartners, db.demoConsignments], async () => {
+  await db.transaction("rw", [db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoStampSettings, db.demoVouchers, db.demoShifts, db.demoPayments, db.demoPartners, db.demoConsignments, db.demoLocations, db.demoLocationStock], async () => {
     if (await db.demoSales.get(payload.saleId)) return; // Already recorded, e.g. a retried sync.
 
     // Same consignment rules as record_sale in Supabase: the goods are at the partner's, not on the shelf.
@@ -129,6 +131,8 @@ export async function demoRecordSale(payload: SalePayload) {
       if ((payload.pointsRedeemed ?? 0) > 0 || (payload.stampCards ?? 0) > 0) throw new Error("Points and stamp cards cannot be used on a consignment sale.");
     }
     const consignedLines = consignment ? consignment.lines.map((line) => ({ ...line })) : [];
+    // Same location rules as record_sale in Supabase: a branch sells from its own stock.
+    const place = await requireDemoBranch(payload.locationId ?? MAIN_SHOP);
     const consignedMoves: Consignment["moves"] = [];
 
     const items: SaleDetail["items"] = [];
@@ -142,6 +146,13 @@ export async function demoRecordSale(payload: SalePayload) {
         consignedMoves.push({ id: crypto.randomUUID(), lineId: held.id, kind: "sold", quantity: line.quantity, saleId: payload.saleId, payableId: null, createdAt: new Date().toISOString() });
       } else {
         if (product.stock < line.quantity) throw new Error(`Not enough stock for ${product.name}.`);
+        if (place) {
+          const here = await locationQuantity(place.id, product.id);
+          if (here < line.quantity) throw new Error(`Not enough ${product.name} at ${place.name}.`);
+          await setLocationQuantity(place.id, product.id, here - line.quantity);
+        } else if ((await mainStock(product)) < line.quantity) {
+          throw new Error(`Not enough ${product.name} at the main shop: the rest is at other locations.`);
+        }
         await db.demoProducts.update(product.id, { stock: product.stock - line.quantity });
       }
       items.push({ productId: product.id, productName: product.name, quantity: line.quantity, unitPrice: line.unitPrice, unitCost: product.cost ?? 0 });
@@ -158,7 +169,7 @@ export async function demoRecordSale(payload: SalePayload) {
     }
     const paid = payload.paid !== false;
     if (!paid && !customer) throw new Error("Pay later needs a customer.");
-    const shift = await findOpenShift();
+    const shift = await findOpenShift(place?.id ?? MAIN_SHOP);
 
     // Same points rules as record_sale in Supabase.
     const loyalty = await readLoyalty();
@@ -203,7 +214,7 @@ export async function demoRecordSale(payload: SalePayload) {
     await db.demoSales.put({ id: payload.saleId, total: payload.total, paymentMethod: payload.paymentMethod, createdAt: new Date().toISOString(), items, customerId: customer?.id ?? null, customerName: customer?.name ?? null, discount: payload.discount ?? 0, pointsEarned: earned, pointsRedeemed: redeemed, pointsDiscount, stampsEarned: stampsGot, stampsRedeemed: stampsUsed, stampDiscount,
       note: payload.note ?? "", voucherCode: payload.voucherCode ?? null, voucherDiscount: payload.voucherDiscount ?? 0, tax: payload.tax ?? 0, rounding: payload.rounding ?? 0,
       paidAmount: paid ? payload.total : 0, dueOn: paid ? null : payload.dueOn ?? null, shiftId: shift?.id ?? null,
-      partnerId: partner?.id ?? null, partnerName: partner?.name ?? null, partnerCommission, consignmentId: consignment?.id ?? null });
+      partnerId: partner?.id ?? null, partnerName: partner?.name ?? null, partnerCommission, consignmentId: consignment?.id ?? null, locationId: place?.id ?? null });
     if (paid && payload.total > 0) await db.demoPayments.put({ id: crypto.randomUUID(), saleId: payload.saleId, amount: payload.total, method: payload.paymentMethod, paidAt: new Date().toISOString(), shiftId: shift?.id ?? null });
     if (consignment) {
       const settled = consignedLines.every((line) => lineLeft(line) === 0);
@@ -223,7 +234,8 @@ export async function demoGetSaleDetail(saleId: string): Promise<SaleDetail | nu
   if (!sale) return null;
   // The phone is looked up now, so the WhatsApp button uses the customer's current number.
   const customer = sale.customerId ? await db.demoCustomers.get(sale.customerId) : undefined;
-  return { ...sale, customerPhone: customer?.phone ?? null };
+  const place = sale.locationId ? await db.demoLocations.get(sale.locationId) : undefined;
+  return { ...sale, customerPhone: customer?.phone ?? null, locationName: place?.name ?? null };
 }
 
 export async function demoGetSalesInRange(from: Date, to: Date): Promise<SaleDetail[]> {
@@ -237,15 +249,25 @@ export async function demoGetInventoryMovements(): Promise<InventoryMovement[]> 
   return db.demoMovements.orderBy("createdAt").reverse().limit(50).toArray();
 }
 
-export async function demoAdjustInventory(productId: string, quantityDelta: number, reason: string, reference?: string) {
-  await db.transaction("rw", db.demoProducts, db.demoMovements, async () => {
+/** Same rules as adjust_inventory in Supabase: one place's stock and the total move together. */
+export async function demoAdjustInventory(productId: string, quantityDelta: number, reason: string, reference?: string, locationId: string = MAIN_SHOP) {
+  await db.transaction("rw", [db.demoProducts, db.demoMovements, db.demoLocations, db.demoLocationStock], async () => {
     const product = await db.demoProducts.get(productId);
     if (!product) throw new Error("Product not found.");
     if (!Number.isInteger(quantityDelta) || quantityDelta === 0) throw new Error("Enter a whole number other than zero.");
     if (product.stock + quantityDelta < 0) throw new Error(`${product.name} only has ${product.stock} in stock.`);
+    if (locationId) {
+      const place = await db.demoLocations.get(locationId);
+      if (!place) throw new Error("Location not found.");
+      const here = await locationQuantity(locationId, productId);
+      if (here + quantityDelta < 0) throw new Error(`That would leave ${place.name} below zero: it has ${here}.`);
+      await setLocationQuantity(locationId, productId, here + quantityDelta);
+    } else if (quantityDelta < 0 && (await mainStock(product)) + quantityDelta < 0) {
+      throw new Error(`Not enough ${product.name} at the main shop: the rest is at other locations.`);
+    }
 
     await db.demoProducts.update(productId, { stock: product.stock + quantityDelta });
-    await db.demoMovements.put({ id: crypto.randomUUID(), productId, productName: product.name, quantityDelta, reason, reference: reference ?? null, createdAt: new Date().toISOString() });
+    await db.demoMovements.put({ id: crypto.randomUUID(), productId, productName: product.name, quantityDelta, reason, reference: reference ?? null, createdAt: new Date().toISOString(), locationId: locationId || null });
   });
 }
 
@@ -570,12 +592,13 @@ export async function demoDeleteVoucher(voucherId: string) {
 
 // ---------- Cash shifts ----------
 
-async function findOpenShift() {
-  return (await db.demoShifts.toArray()).find((shift) => shift.closedAt === null);
+/** The shift open at a shop ("" is the main shop). Shifts saved before locations have none: the main shop. */
+async function findOpenShift(locationId: string = MAIN_SHOP) {
+  return (await db.demoShifts.toArray()).find((shift) => shift.closedAt === null && (shift.locationId ?? MAIN_SHOP) === locationId);
 }
 
-export async function demoGetOpenShift(): Promise<Shift | null> {
-  return (await findOpenShift()) ?? null;
+export async function demoGetOpenShift(locationId: string = MAIN_SHOP): Promise<Shift | null> {
+  return (await findOpenShift(locationId)) ?? null;
 }
 
 export async function demoGetShifts(limit: number): Promise<Shift[]> {
@@ -598,26 +621,27 @@ export async function demoGetShiftDetail(shiftId: string): Promise<ShiftDetail |
   };
 }
 
-export async function demoOpenShift(openingCash: number) {
-  await db.transaction("rw", db.demoShifts, async () => {
-    if (await findOpenShift()) throw new Error("A shift is already open.");
-    await db.demoShifts.put({ id: crypto.randomUUID(), openedAt: new Date().toISOString(), openingCash, closedAt: null, countedCash: null, expectedCash: null, note: "" });
+export async function demoOpenShift(openingCash: number, locationId: string = MAIN_SHOP) {
+  await db.transaction("rw", db.demoShifts, db.demoLocations, async () => {
+    await requireDemoBranch(locationId);
+    if (await findOpenShift(locationId)) throw new Error("A shift is already open here.");
+    await db.demoShifts.put({ id: crypto.randomUUID(), openedAt: new Date().toISOString(), openingCash, closedAt: null, countedCash: null, expectedCash: null, note: "", locationId: locationId || null });
   });
 }
 
-export async function demoAddCashMove(amount: number, reason: string) {
+export async function demoAddCashMove(amount: number, reason: string, locationId: string = MAIN_SHOP) {
   await db.transaction("rw", db.demoShifts, db.demoCashMoves, async () => {
-    const shift = await findOpenShift();
+    const shift = await findOpenShift(locationId);
     if (!shift) throw new Error("Open a shift first.");
     await db.demoCashMoves.put({ id: crypto.randomUUID(), shiftId: shift.id, amount, reason, createdAt: new Date().toISOString() });
   });
 }
 
 /** Same rule as close_shift in Supabase: expected = opening cash + cash payments + cash moves. */
-export async function demoCloseShift(countedCash: number, note: string) {
+export async function demoCloseShift(countedCash: number, note: string, locationId: string = MAIN_SHOP) {
   await db.transaction("rw", db.demoShifts, db.demoCashMoves, db.demoPayments, async () => {
-    const shift = await findOpenShift();
-    if (!shift) throw new Error("No shift is open.");
+    const shift = await findOpenShift(locationId);
+    if (!shift) throw new Error("No shift is open here.");
     const payments = await db.demoPayments.where("shiftId").equals(shift.id).toArray();
     const moves = await db.demoCashMoves.where("shiftId").equals(shift.id).toArray();
     const expectedCash = shift.openingCash + payments.filter((payment) => payment.method === "cash").reduce((sum, payment) => sum + payment.amount, 0) + moves.reduce((sum, move) => sum + move.amount, 0);
@@ -640,14 +664,14 @@ export async function demoGetSalePayments(saleId: string): Promise<SalePayment[]
 }
 
 /** Same rules as record_sale_payment in Supabase. */
-export async function demoRecordSalePayment(saleId: string, amount: number, method: PaymentMethod) {
+export async function demoRecordSalePayment(saleId: string, amount: number, method: PaymentMethod, locationId: string = MAIN_SHOP) {
   await db.transaction("rw", db.demoSales, db.demoPayments, db.demoShifts, async () => {
     const sale = await db.demoSales.get(saleId);
     if (!sale) throw new Error("Sale not found.");
     const paid = sale.paidAmount ?? sale.total;
     const owed = sale.total - paid;
     if (amount <= 0 || amount > owed + 0.5) throw new Error(`Payment must be between zero and the ${owed} still owed.`);
-    const shift = await findOpenShift();
+    const shift = await findOpenShift(locationId);
     await db.demoPayments.put({ id: crypto.randomUUID(), saleId, amount, method, paidAt: new Date().toISOString(), shiftId: shift?.id ?? null });
     const nowPaid = paid + amount;
     await db.demoSales.update(saleId, { paidAmount: nowPaid, dueOn: nowPaid >= sale.total ? null : sale.dueOn ?? null });
@@ -783,7 +807,7 @@ export async function demoSaveInvoice(invoiceId: string | null, input: InvoiceIn
 /** Same rules as issue_invoice in Supabase: the invoice is recorded as a "pay later" sale. */
 export async function demoIssueInvoice(invoiceId: string): Promise<string> {
   // Covers every table demoRecordSale uses, so the sale and the invoice change together.
-  return db.transaction("rw", [db.demoInvoices, db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoStampSettings, db.demoVouchers, db.demoShifts, db.demoPayments, db.demoPartners, db.demoConsignments, db.demoStoreSettings], async () => {
+  return db.transaction("rw", [db.demoInvoices, db.demoProducts, db.demoSales, db.demoCustomers, db.demoSettings, db.demoStampSettings, db.demoVouchers, db.demoShifts, db.demoPayments, db.demoPartners, db.demoConsignments, db.demoLocations, db.demoLocationStock, db.demoStoreSettings], async () => {
     const invoice = await db.demoInvoices.get(invoiceId);
     if (!invoice) throw new Error("Invoice not found.");
     if (invoice.kind !== "invoice" || invoice.status !== "draft") throw new Error("Only a draft invoice can be issued.");
@@ -853,8 +877,9 @@ export async function demoGetStockCount(countId: string): Promise<StockCount | n
 }
 
 /** Same as start_stock_count in Supabase: one line per product and/or material, nothing counted yet. */
-export async function demoStartStockCount(name: string, products: boolean, materials: boolean): Promise<string> {
+export async function demoStartStockCount(name: string, products: boolean, materials: boolean, locationId: string = MAIN_SHOP): Promise<string> {
   if (!products && !materials) throw new Error("Choose products, materials or both.");
+  if (locationId && materials) throw new Error("Materials are kept at the main shop: count them there.");
   await seedProducts();
   await seedMaterials();
   const lines: StockCountLine[] = [];
@@ -862,7 +887,7 @@ export async function demoStartStockCount(name: string, products: boolean, mater
   if (products) for (const product of await db.demoProducts.toArray()) lines.push({ id: crypto.randomUUID(), itemKind: "product", itemId: product.id, itemName: product.name, unit: "pcs", ...blank });
   if (materials) for (const material of await db.demoMaterials.toArray()) lines.push({ id: crypto.randomUUID(), itemKind: "material", itemId: material.id, itemName: material.name, unit: material.unit, ...blank });
   const id = crypto.randomUUID();
-  await db.demoStockCounts.put({ id, name: name || `Stock count ${localDateKey(new Date())}`, status: "counting", createdAt: new Date().toISOString(), completedAt: null, lines: sortLines(lines) });
+  await db.demoStockCounts.put({ id, name: name || `Stock count ${localDateKey(new Date())}`, status: "counting", createdAt: new Date().toISOString(), completedAt: null, locationId: locationId || null, lines: sortLines(lines) });
   return id;
 }
 
@@ -884,9 +909,11 @@ export async function demoSaveStockCount(countId: string, entries: Array<{ lineI
 
 /** Same as complete_stock_count in Supabase: counted items get the counted stock, and each difference is logged. */
 export async function demoCompleteStockCount(countId: string) {
-  await db.transaction("rw", [db.demoStockCounts, db.demoProducts, db.demoMovements, db.demoMaterials, db.demoMaterialMovements, db.demoSuppliers], async () => {
+  await db.transaction("rw", [db.demoStockCounts, db.demoProducts, db.demoMovements, db.demoMaterials, db.demoMaterialMovements, db.demoSuppliers, db.demoLocationStock], async () => {
     const count = await db.demoStockCounts.get(countId);
     if (!count) throw new Error("Stock count not found.");
+    // Same as complete_stock_count in Supabase: the count is of one place's shelves.
+    const countedAt = count.locationId ?? MAIN_SHOP;
     if (count.status !== "counting") throw new Error("This stock count is already finished.");
     if (!count.lines.some((line) => line.counted !== null)) throw new Error("Count at least one item first.");
 
@@ -902,12 +929,14 @@ export async function demoCompleteStockCount(countId: string) {
           lines.push(line);
           continue;
         }
-        const delta = line.counted - product.stock;
+        const onHand = countedAt ? await locationQuantity(countedAt, product.id) : await mainStock(product);
+        const delta = line.counted - onHand;
         if (delta !== 0) {
-          await db.demoProducts.update(product.id, { stock: line.counted });
-          await db.demoMovements.put({ id: crypto.randomUUID(), productId: product.id, productName: product.name, quantityDelta: delta, reason: "stock_take", reference: count.name, createdAt: new Date().toISOString() });
+          if (countedAt) await setLocationQuantity(countedAt, product.id, line.counted);
+          await db.demoProducts.update(product.id, { stock: product.stock + delta });
+          await db.demoMovements.put({ id: crypto.randomUUID(), productId: product.id, productName: product.name, quantityDelta: delta, reason: "stock_take", reference: count.name, createdAt: new Date().toISOString(), locationId: countedAt || null });
         }
-        lines.push({ ...line, systemQty: product.stock, unitCost: product.cost ?? 0 });
+        lines.push({ ...line, systemQty: onHand, unitCost: product.cost ?? 0 });
       } else {
         const material = await db.demoMaterials.get(line.itemId);
         if (!material) {
@@ -1293,7 +1322,7 @@ const allLeftDone = (lines: Consignment["lines"]) => lines.every((line) => lineL
 
 /** Same rules as create_consignment in Supabase. */
 export async function demoCreateConsignment(input: ConsignmentInput): Promise<string> {
-  return db.transaction("rw", [db.demoConsignments, db.demoCustomers, db.demoSuppliers, db.demoProducts, db.demoMovements], async () => {
+  return db.transaction("rw", [db.demoConsignments, db.demoCustomers, db.demoSuppliers, db.demoProducts, db.demoMovements, db.demoLocationStock], async () => {
     const customer = input.direction === "out" ? await db.demoCustomers.get(input.partyId) : undefined;
     const supplier = input.direction === "in" ? await db.demoSuppliers.get(input.partyId) : undefined;
     if (!customer && !supplier) throw new Error(input.direction === "out" ? "Customer not found." : "Supplier not found.");
@@ -1304,7 +1333,7 @@ export async function demoCreateConsignment(input: ConsignmentInput): Promise<st
       const product = await db.demoProducts.get(line.productId);
       if (!product) throw new Error("Product not found.");
       if (input.direction === "out") {
-        if (product.stock < line.quantity) throw new Error(`Not enough stock of ${product.name}.`);
+        if ((await mainStock(product)) < line.quantity) throw new Error(`Not enough stock of ${product.name} at the main shop.`);
         await db.demoProducts.update(product.id, { stock: product.stock - line.quantity });
       } else {
         // What we pay the supplier is the cost (HPP) of these, averaged with any stock already on the shelf.
@@ -1340,7 +1369,7 @@ function takeFromLines(consignment: Consignment, rows: LineQuantity[]) {
 
 /** Same rules as return_consignment in Supabase. */
 export async function demoReturnConsignment(consignmentId: string, rows: LineQuantity[]) {
-  await db.transaction("rw", [db.demoConsignments, db.demoProducts, db.demoMovements], async () => {
+  await db.transaction("rw", [db.demoConsignments, db.demoProducts, db.demoMovements, db.demoLocationStock], async () => {
     const consignment = await db.demoConsignments.get(consignmentId);
     if (!consignment) throw new Error("Consignment not found.");
     if (consignment.closedAt) throw new Error(`Consignment ${consignment.reference} is already settled.`);
@@ -1352,7 +1381,7 @@ export async function demoReturnConsignment(consignmentId: string, rows: LineQua
     for (const { line, quantity } of taken) {
       const product = await db.demoProducts.get(line.productId);
       if (!product) throw new Error("Product not found.");
-      if (!out && product.stock < quantity) throw new Error("There is not that much on the shelf to give back.");
+      if (!out && (await mainStock(product)) < quantity) throw new Error("There is not that much on the shelf to give back.");
       await db.demoProducts.update(product.id, { stock: product.stock + (out ? quantity : -quantity) });
       await db.demoMovements.put({ id: crypto.randomUUID(), productId: product.id, productName: product.name, quantityDelta: out ? quantity : -quantity, reason: out ? "consignment_back" : "consignment_return", reference: consignment.reference, createdAt: now });
       line.returned += quantity;
@@ -1389,7 +1418,7 @@ export async function demoRecordSupplierSold(consignmentId: string, rows: LineQu
 
 /** Same rules as delete_consignment in Supabase: only while nothing has been sold or given back. */
 export async function demoDeleteConsignment(consignmentId: string) {
-  await db.transaction("rw", [db.demoConsignments, db.demoProducts, db.demoMovements], async () => {
+  await db.transaction("rw", [db.demoConsignments, db.demoProducts, db.demoMovements, db.demoLocationStock], async () => {
     const consignment = await db.demoConsignments.get(consignmentId);
     if (!consignment) throw new Error("Consignment not found.");
     if (consignment.lines.some((line) => line.sold > 0 || line.returned > 0)) throw new Error(`Something in ${consignment.reference} has been sold or given back, so it can no longer be deleted.`);
@@ -1398,10 +1427,147 @@ export async function demoDeleteConsignment(consignmentId: string) {
     for (const line of consignment.lines) {
       const product = await db.demoProducts.get(line.productId);
       if (!product) continue;
-      if (!out && product.stock < line.quantity) throw new Error("Some of these goods have been sold already: record them as sold instead.");
+      if (!out && (await mainStock(product)) < line.quantity) throw new Error("Some of these goods have been sold already: record them as sold instead.");
       await db.demoProducts.update(product.id, { stock: product.stock + (out ? line.quantity : -line.quantity) });
       await db.demoMovements.put({ id: crypto.randomUUID(), productId: product.id, productName: product.name, quantityDelta: out ? line.quantity : -line.quantity, reason: "consignment_cancelled", reference: consignment.reference, createdAt: now });
     }
     await db.demoConsignments.delete(consignment.id);
+  });
+}
+
+// ---------- Branches, warehouses and transfers ----------
+
+const stockKey = (locationId: string, productId: string) => `${locationId}:${productId}`;
+
+/** What one branch or warehouse holds of a product. */
+async function locationQuantity(locationId: string, productId: string) {
+  return (await db.demoLocationStock.get(stockKey(locationId, productId)))?.quantity ?? 0;
+}
+
+async function setLocationQuantity(locationId: string, productId: string, quantity: number) {
+  await db.demoLocationStock.put({ id: stockKey(locationId, productId), locationId, productId, quantity });
+}
+
+/** What the main shop has: the total minus every branch and warehouse, as main_stock() in Supabase. */
+async function mainStock(product: CatalogProduct) {
+  const elsewhere = (await db.demoLocationStock.where("productId").equals(product.id).toArray()).reduce((sum, row) => sum + row.quantity, 0);
+  return product.stock - elsewhere;
+}
+
+/** Same as require_branch in Supabase: a switched-on shop, or null for the main shop. */
+async function requireDemoBranch(locationId: string) {
+  if (!locationId) return null;
+  const place = await db.demoLocations.get(locationId);
+  if (!place) throw new Error("Location not found.");
+  if (!place.active) throw new Error(`${place.name} is switched off.`);
+  if (place.kind !== "branch") throw new Error(`${place.name} is a warehouse, which has no till.`);
+  return place;
+}
+
+async function placeName(locationId: string) {
+  return locationId ? (await db.demoLocations.get(locationId))?.name ?? "the location" : "the main shop";
+}
+
+export async function demoGetLocations(): Promise<Location[]> {
+  const rows = await db.demoLocations.toArray();
+  return rows.sort((left, right) => left.name.localeCompare(right.name));
+}
+
+async function assertLocationNameFree(name: string, exceptId?: string) {
+  if ((await db.demoLocations.toArray()).some((row) => row.id !== exceptId && row.name.toLowerCase() === name.toLowerCase())) throw new Error("There is already a location with that name.");
+}
+
+export async function demoCreateLocation(input: LocationInput) {
+  await assertLocationNameFree(input.name);
+  await db.demoLocations.put({ id: crypto.randomUUID(), ...input, createdAt: new Date().toISOString() });
+}
+
+export async function demoUpdateLocation(locationId: string, input: LocationInput) {
+  await db.transaction("rw", db.demoLocations, async () => {
+    const place = await db.demoLocations.get(locationId);
+    if (!place) throw new Error("Location not found.");
+    await assertLocationNameFree(input.name, locationId);
+    await db.demoLocations.put({ ...place, ...input });
+  });
+}
+
+/** Same rules as delete_location in Supabase: no stock and nothing recorded there. */
+export async function demoDeleteLocation(locationId: string) {
+  await db.transaction("rw", [db.demoLocations, db.demoLocationStock, db.demoSales, db.demoShifts, db.demoMovements, db.demoStockCounts, db.demoTransfers], async () => {
+    const place = await db.demoLocations.get(locationId);
+    if (!place) throw new Error("Location not found.");
+    const rows = await db.demoLocationStock.where("locationId").equals(locationId).toArray();
+    if (rows.some((row) => row.quantity > 0)) throw new Error(`Move the stock at ${place.name} somewhere else first.`);
+    const used = (await db.demoSales.filter((sale) => sale.locationId === locationId).count()) > 0
+      || (await db.demoShifts.filter((shift) => shift.locationId === locationId).count()) > 0
+      || (await db.demoMovements.filter((movement) => movement.locationId === locationId).count()) > 0
+      || (await db.demoStockCounts.filter((count) => count.locationId === locationId).count()) > 0
+      || (await db.demoTransfers.filter((transfer) => transfer.fromLocationId === locationId || transfer.toLocationId === locationId).count()) > 0;
+    if (used) throw new Error(`${place.name} has a history, so it cannot be deleted. Switch it off instead.`);
+    await db.demoLocationStock.where("locationId").equals(locationId).delete();
+    await db.demoLocations.delete(locationId);
+  });
+}
+
+export async function demoGetLocationStock(): Promise<LocationStockRow[]> {
+  const rows = await db.demoLocationStock.toArray();
+  return rows.filter((row) => row.quantity > 0).map((row) => ({ locationId: row.locationId, productId: row.productId, quantity: row.quantity }));
+}
+
+export async function demoGetTransfers(): Promise<StockTransfer[]> {
+  const [rows, products] = await Promise.all([db.demoTransfers.toArray(), db.demoProducts.toArray()]);
+  const names = new Map(products.map((product) => [product.id, product.name]));
+  return rows
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+    .slice(0, 100)
+    .map((row) => ({ ...row, lines: row.lines.map((line) => ({ ...line, productName: names.get(line.productId) ?? line.productName })) }));
+}
+
+/** Same rules as transfer_stock in Supabase: the goods must be at the place they leave; the total does not change. */
+export async function demoTransferStock(input: TransferInput): Promise<string> {
+  return db.transaction("rw", [db.demoTransfers, db.demoLocations, db.demoLocationStock, db.demoProducts], async () => {
+    if (input.fromLocationId && !(await db.demoLocations.get(input.fromLocationId))) throw new Error("Location not found.");
+    if (input.toLocationId && !(await db.demoLocations.get(input.toLocationId))?.active) throw new Error("Stock can only go to a location that is switched on.");
+    const from = await placeName(input.fromLocationId);
+    const lines: StockTransfer["lines"] = [];
+    for (const line of input.lines) {
+      const product = await db.demoProducts.get(line.productId);
+      if (!product) throw new Error("Product not found.");
+      if (input.fromLocationId) {
+        const here = await locationQuantity(input.fromLocationId, product.id);
+        if (here < line.quantity) throw new Error(`Not enough ${product.name} at ${from}.`);
+        await setLocationQuantity(input.fromLocationId, product.id, here - line.quantity);
+      } else if ((await mainStock(product)) < line.quantity) {
+        throw new Error(`Not enough ${product.name} at the main shop.`);
+      }
+      if (input.toLocationId) await setLocationQuantity(input.toLocationId, product.id, (await locationQuantity(input.toLocationId, product.id)) + line.quantity);
+      lines.push({ productId: product.id, productName: product.name, quantity: line.quantity });
+    }
+    const highest = (await db.demoTransfers.toArray()).reduce((max, row) => Math.max(max, Number(row.reference.replace(/\D/g, "")) || 0), 0);
+    const reference = `TRF-${String(highest + 1).padStart(4, "0")}`;
+    await db.demoTransfers.put({ id: crypto.randomUUID(), reference, fromLocationId: input.fromLocationId, toLocationId: input.toLocationId, transferredOn: input.transferredOn || localDateKey(new Date()), note: input.note, createdAt: new Date().toISOString(), lines });
+    return reference;
+  });
+}
+
+/** Same rules as undo_stock_transfer in Supabase: only while the goods are still where they went. */
+export async function demoUndoTransfer(transferId: string) {
+  await db.transaction("rw", [db.demoTransfers, db.demoLocations, db.demoLocationStock, db.demoProducts], async () => {
+    const transfer = await db.demoTransfers.get(transferId);
+    if (!transfer) throw new Error("Transfer not found.");
+    const to = await placeName(transfer.toLocationId);
+    for (const line of transfer.lines) {
+      const product = await db.demoProducts.get(line.productId);
+      if (!product) continue;
+      if (transfer.toLocationId) {
+        const there = await locationQuantity(transfer.toLocationId, product.id);
+        if (there < line.quantity) throw new Error(`Some of ${product.name} has been sold or moved at ${to} since.`);
+        await setLocationQuantity(transfer.toLocationId, product.id, there - line.quantity);
+      } else if ((await mainStock(product)) < line.quantity) {
+        throw new Error(`Some of ${product.name} has been sold or moved at the main shop since.`);
+      }
+      if (transfer.fromLocationId) await setLocationQuantity(transfer.fromLocationId, product.id, (await locationQuantity(transfer.fromLocationId, product.id)) + line.quantity);
+    }
+    await db.demoTransfers.delete(transfer.id);
   });
 }

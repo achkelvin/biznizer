@@ -6,6 +6,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { AppNav } from "@/components/top-nav";
 import { createPayable, deletePayable, getPayables, getReceivables, payPayable, recordSalePayment, type Payable, type Receivable } from "@/lib/debts/repository";
 import { text, useLocale, type Text } from "@/lib/locale";
+import { getDeviceLocationId } from "@/lib/locations/repository";
 import { getSuppliers, type Supplier } from "@/lib/materials/repository";
 import { localDateKey } from "@/lib/reports/summary";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/sales/repository";
@@ -71,7 +72,7 @@ export default function DebtsPage() {
     event.preventDefault();
     if (!paying) return;
     const amount = parseInput(paying.amount);
-    const action = tab === "receivables" ? () => recordSalePayment(paying.id, amount, paying.method) : () => payPayable(paying.id, amount, paying.method);
+    const action = tab === "receivables" ? () => recordSalePayment(paying.id, amount, paying.method, getDeviceLocationId()) : () => payPayable(paying.id, amount, paying.method);
     if (await run(text("Recording payment...", "Mencatat pembayaran..."), text("Payment recorded", "Pembayaran tercatat"), action)) setPaying(null);
   }
 

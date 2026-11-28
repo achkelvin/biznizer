@@ -10,6 +10,8 @@ export type InventoryMovement = {
   reason: string;
   reference: string | null;
   createdAt: string;
+  /** The branch or warehouse it happened at. Null or missing is the main shop. */
+  locationId?: string | null;
 };
 
 export async function getInventoryMovements(): Promise<InventoryMovement[]> {
@@ -20,7 +22,7 @@ export async function getInventoryMovements(): Promise<InventoryMovement[]> {
   const supabase = createClient();
   const { data, error } = await supabase
     .from("inventory_movements")
-    .select("id, product_id, quantity_delta, reason, reference, created_at")
+    .select("id, product_id, quantity_delta, reason, reference, created_at, location_id")
     .eq("store_id", storeId)
     .order("created_at", { ascending: false })
     .limit(50);
@@ -44,11 +46,13 @@ export async function getInventoryMovements(): Promise<InventoryMovement[]> {
     reason: row.reason,
     reference: row.reference,
     createdAt: row.created_at,
+    locationId: row.location_id ?? null,
   }));
 }
 
-export async function adjustInventory(productId: string, quantityDelta: number, reason: string, reference?: string) {
-  if (isAuthDisabled()) return demoAdjustInventory(productId, quantityDelta, reason, reference);
+/** Changes stock at one place ("" is the main shop) and logs why. The total moves by the same amount. */
+export async function adjustInventory(productId: string, quantityDelta: number, reason: string, reference?: string, locationId = "") {
+  if (isAuthDisabled()) return demoAdjustInventory(productId, quantityDelta, reason, reference, locationId);
   const storeId = getStoreId();
   if (!storeId) throw new Error("Configure a valid store before adjusting inventory.");
 
@@ -58,6 +62,7 @@ export async function adjustInventory(productId: string, quantityDelta: number, 
     target_quantity_delta: quantityDelta,
     target_reason: reason,
     target_reference: reference ?? null,
+    ...(locationId ? { target_location_id: locationId } : {}),
   });
 
   if (error) throw error;

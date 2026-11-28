@@ -7,8 +7,9 @@ import { use, useCallback, useEffect, useMemo, useState } from "react";
 import { AppNav } from "@/components/top-nav";
 import { refreshCatalog } from "@/lib/catalog/repository";
 import { text, useLocale, type Text } from "@/lib/locale";
+import { getLocations, getLocationStock } from "@/lib/locations/repository";
 import { getMaterials } from "@/lib/materials/repository";
-import { completeStockCount, countSummary, deleteStockCount, getStockCount, lineDifference, lineKey, saveStockCount, type LiveStock, type StockCount, type StockCountLine } from "@/lib/stock-counts/repository";
+import { completeStockCount, countSummary, deleteStockCount, getStockCount, lineDifference, lineKey, liveStockAt, saveStockCount, type LiveStock, type StockCount, type StockCountLine } from "@/lib/stock-counts/repository";
 import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
 
 type Show = "all" | "not_counted" | "differences";
@@ -23,6 +24,8 @@ export default function StockCountSheetPage({ params }: { params: Promise<{ coun
   const [role, setRole] = useState<StoreRole | null>(null);
   const [count, setCount] = useState<StockCount | null>(null);
   const [live, setLive] = useState<LiveStock>(new Map());
+  // The name of the branch or warehouse counted; "" for the main shop.
+  const [placeName, setPlaceName] = useState("");
   // What is typed in each count box, by line id. Saved only when "Save counts" or "Finish" is pressed.
   const [entries, setEntries] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
@@ -34,13 +37,12 @@ export default function StockCountSheetPage({ params }: { params: Promise<{ coun
 
   const load = useCallback(async () => {
     try {
-      const [currentRole, row, catalog, materials] = await Promise.all([getCurrentUserRole(), getStockCount(countId), refreshCatalog(), getMaterials()]);
+      const [currentRole, row, catalog, materials, locationRows, stockRows] = await Promise.all([getCurrentUserRole(), getStockCount(countId), refreshCatalog(), getMaterials(), getLocations(), getLocationStock()]);
       setRole(currentRole);
       setCount(row);
-      setLive(new Map([
-        ...catalog.map((product) => [`product:${product.id}`, { stock: product.stock, cost: product.cost ?? 0 }] as const),
-        ...materials.map((material) => [`material:${material.id}`, { stock: material.stock, cost: material.avgCost }] as const),
-      ]));
+      // While counting, each line is compared with the stock at the place being counted.
+      setLive(liveStockAt(catalog, materials, row?.locationId ?? "", stockRows));
+      setPlaceName(row?.locationId ? locationRows.find((location) => location.id === row.locationId)?.name ?? "" : "");
       setEntries(Object.fromEntries((row?.lines ?? []).map((line) => [line.id, line.counted === null ? "" : String(line.counted)])));
       setStatus(row ? text("") : text("This stock count was not found.", "Stok opname tidak ditemukan."));
     } catch (error) {
@@ -68,7 +70,7 @@ export default function StockCountSheetPage({ params }: { params: Promise<{ coun
   }, [unsaved]);
 
   const canManage = role === "owner" || role === "manager";
-  const nav = <AppNav right={<Link className="nav-link" href="/stock-count">← {t("All stock counts", "Semua opname")}</Link>} subtitle={count ? (open ? t(`Started ${formatDate(count.createdAt)}`, `Dimulai ${formatDate(count.createdAt)}`) : t(`Finished ${formatDate(count.completedAt ?? count.createdAt)}`, `Selesai ${formatDate(count.completedAt ?? count.createdAt)}`)) : undefined} title={count?.name ?? t("Stock count", "Stok opname")} />;
+  const nav = <AppNav right={<Link className="nav-link" href="/stock-count">← {t("All stock counts", "Semua opname")}</Link>} subtitle={count ? `${placeName || t("Main shop", "Toko utama")} · ${open ? t(`Started ${formatDate(count.createdAt)}`, `Dimulai ${formatDate(count.createdAt)}`) : t(`Finished ${formatDate(count.completedAt ?? count.createdAt)}`, `Selesai ${formatDate(count.completedAt ?? count.createdAt)}`)}` : undefined} title={count?.name ?? t("Stock count", "Stok opname")} />;
 
   if (!count || !typed || !canManage) {
     const message = role !== null && !canManage ? t("Stock counts are for managers and owners.", "Stok opname hanya untuk manajer dan pemilik.") : tx(status);

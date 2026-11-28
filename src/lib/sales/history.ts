@@ -42,6 +42,10 @@ export type SaleRecord = {
   partnerCommission?: number;
   /** Set when a partner shop paid for consigned goods: that consignment. */
   consignmentId?: string | null;
+  /** The branch it was sold at. Null or missing is the main shop. */
+  locationId?: string | null;
+  /** That branch's name, only filled in for a single receipt. */
+  locationName?: string | null;
 };
 
 export type SaleDetail = SaleRecord & {
@@ -79,6 +83,7 @@ type SaleRow = {
   partner_id?: string | null;
   partner_commission?: number | string | null;
   consignment_id?: string | null;
+  location_id?: string | null;
 };
 
 export async function getRecentSales(): Promise<SaleRecord[]> {
@@ -88,7 +93,7 @@ export async function getRecentSales(): Promise<SaleRecord[]> {
 
   const { data, error } = await createClient()
     .from("sales")
-    .select("id, total, payment_method, created_at, customer_id, discount, tax, rounding, note, paid_amount")
+    .select("id, total, payment_method, created_at, customer_id, discount, tax, rounding, note, paid_amount, location_id")
     .eq("store_id", storeId)
     .order("created_at", { ascending: false })
     .limit(50);
@@ -104,6 +109,7 @@ export async function getRecentSales(): Promise<SaleRecord[]> {
     discount: Number(sale.discount ?? 0),
     tax: Number(sale.tax ?? 0),
     paidAmount: Number(sale.paid_amount ?? sale.total),
+    locationId: sale.location_id ?? null,
   }));
 }
 
@@ -115,7 +121,7 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
   const supabase = createClient();
   const { data: sale, error: saleError } = await supabase
     .from("sales")
-    .select("id, total, payment_method, created_at, customer_id, discount, points_earned, points_redeemed, points_discount, stamps_earned, stamps_redeemed, stamp_discount, note, voucher_code, voucher_discount, tax, rounding, paid_amount, due_on, shift_id, partner_id, partner_commission, consignment_id")
+    .select("id, total, payment_method, created_at, customer_id, discount, points_earned, points_redeemed, points_discount, stamps_earned, stamps_redeemed, stamp_discount, note, voucher_code, voucher_discount, tax, rounding, paid_amount, due_on, shift_id, partner_id, partner_commission, consignment_id, location_id")
     .eq("store_id", storeId)
     .eq("id", saleId)
     .maybeSingle();
@@ -141,6 +147,7 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
   const typedSale = sale as SaleRow;
   const { data: customerRow } = typedSale.customer_id ? await supabase.from("customers").select("name, phone").eq("id", typedSale.customer_id).maybeSingle() : { data: null };
   const { data: partnerRow } = typedSale.partner_id ? await supabase.from("partners").select("name").eq("id", typedSale.partner_id).maybeSingle() : { data: null };
+  const { data: locationRow } = typedSale.location_id ? await supabase.from("locations").select("name").eq("id", typedSale.location_id).maybeSingle() : { data: null };
 
   return {
     id: typedSale.id,
@@ -169,6 +176,8 @@ export async function getSaleDetail(saleId: string): Promise<SaleDetail | null> 
     partnerName: partnerRow?.name ?? null,
     partnerCommission: Number(typedSale.partner_commission ?? 0),
     consignmentId: typedSale.consignment_id ?? null,
+    locationId: typedSale.location_id ?? null,
+    locationName: locationRow?.name ?? null,
     items: (itemRows ?? []).map((item) => ({
       productId: item.product_id,
       productName: productNames.get(item.product_id) ?? "Deleted product",
@@ -196,7 +205,7 @@ export async function getSalesInRange(from: Date, to: Date): Promise<SaleDetail[
   for (let page = 0; ; page += 1) {
     const { data, error } = await supabase
       .from("sales")
-      .select("id, total, payment_method, created_at, customer_id, discount, tax, rounding, note, paid_amount")
+      .select("id, total, payment_method, created_at, customer_id, discount, tax, rounding, note, paid_amount, location_id")
       .eq("store_id", storeId)
       .gte("created_at", from.toISOString())
       .lt("created_at", to.toISOString())
@@ -237,5 +246,5 @@ export async function getSalesInRange(from: Date, to: Date): Promise<SaleDetail[
     itemsBySale.set(item.sale_id, list);
   }
 
-  return sales.map((sale) => ({ id: sale.id, total: Number(sale.total), paymentMethod: sale.payment_method, createdAt: sale.created_at, customerId: sale.customer_id, discount: Number(sale.discount ?? 0), tax: Number(sale.tax ?? 0), rounding: Number(sale.rounding ?? 0), note: sale.note ?? "", paidAmount: Number(sale.paid_amount ?? sale.total), items: itemsBySale.get(sale.id) ?? [] }));
+  return sales.map((sale) => ({ id: sale.id, total: Number(sale.total), paymentMethod: sale.payment_method, createdAt: sale.created_at, customerId: sale.customer_id, discount: Number(sale.discount ?? 0), tax: Number(sale.tax ?? 0), rounding: Number(sale.rounding ?? 0), note: sale.note ?? "", paidAmount: Number(sale.paid_amount ?? sale.total), locationId: sale.location_id ?? null, items: itemsBySale.get(sale.id) ?? [] }));
 }

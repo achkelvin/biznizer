@@ -43,6 +43,8 @@ export type SalePayload = {
   partnerId?: string | null;
   /** A partner shop paying for goods left with them: that consignment's stock goes down, not the shelf's. */
   consignmentId?: string | null;
+  /** The branch whose till made the sale; its stock goes down. Missing or null is the main shop. */
+  locationId?: string | null;
 };
 
 /** One row in the POS cart. Bundle rows share a bundleKey so they are shown and removed together. */
@@ -123,6 +125,8 @@ export type SaleOptions = {
   dueOn?: string | null;
   partnerId?: string | null;
   consignmentId?: string | null;
+  /** "" or missing is the main shop. */
+  locationId?: string | null;
 };
 
 export function toSalePayload(saleId: string, lines: CartLine[], paymentMethod: PaymentMethod, options: SaleOptions = {}): SalePayload {
@@ -167,6 +171,7 @@ export function toSalePayload(saleId: string, lines: CartLine[], paymentMethod: 
     dueOn: paid ? null : options.dueOn || null,
     partnerId: options.partnerId || null,
     consignmentId: options.consignmentId || null,
+    locationId: options.locationId || null,
   };
 }
 
@@ -199,6 +204,7 @@ export async function recordSale(payload: SalePayload) {
     ...(payload.stampCards ? { target_stamp_cards: payload.stampCards, target_stamp_discount: payload.stampDiscount ?? 0 } : {}),
     ...(payload.partnerId ? { target_partner_id: payload.partnerId } : {}),
     ...(payload.consignmentId ? { target_consignment_id: payload.consignmentId } : {}),
+    ...(payload.locationId ? { target_location_id: payload.locationId } : {}),
   });
 
   if (error) throw error;
