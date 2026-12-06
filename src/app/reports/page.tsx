@@ -12,6 +12,7 @@ import { getProductionBatches, type ProductionBatch } from "@/lib/production/rep
 import { downloadCsv } from "@/lib/reports/csv";
 import { addDays, buildProfitAndLoss, buildSalesReport, localDateKey, startOfLocalDay } from "@/lib/reports/summary";
 import { getSalesInRange, type SaleDetail } from "@/lib/sales/history";
+import { getReturnsInRange, type SaleReturn } from "@/lib/sales/returns";
 import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
 
 const LOW_STOCK_AT = 5;
@@ -61,6 +62,7 @@ export default function ReportsPage() {
   const [preset, setPreset] = useState<Preset>("7d");
   const [custom, setCustom] = useState({ from: "", to: "" });
   const [sales, setSales] = useState<SaleDetail[]>([]);
+  const [saleReturns, setSaleReturns] = useState<SaleReturn[]>([]);
   const [products, setProducts] = useState<CatalogProduct[]>([]);
   const [batches, setBatches] = useState<ProductionBatch[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
@@ -98,15 +100,17 @@ export default function ReportsPage() {
     const task = window.setTimeout(() => {
       setStatus(text("Loading report...", "Memuat laporan..."));
       // The range ends at midnight after the last day, so that whole day is included.
-      Promise.all([getSalesInRange(startOfLocalDay(range.from), startOfLocalDay(addDays(range.to, 1))), refreshCatalog(), getProductionBatches(), getExpensesInRange(range.from, range.to), getLocations()])
-        .then(([saleRows, catalog, batchRows, expenseRows, locationRows]) => {
+      Promise.all([getSalesInRange(startOfLocalDay(range.from), startOfLocalDay(addDays(range.to, 1))), refreshCatalog(), getProductionBatches(), getExpensesInRange(range.from, range.to), getLocations(), getReturnsInRange(startOfLocalDay(range.from), startOfLocalDay(addDays(range.to, 1)))])
+        .then(([saleRows, catalog, batchRows, expenseRows, locationRows, returnRows]) => {
           if (!active) return;
           setSales(saleRows);
+          setSaleReturns(returnRows);
           setLocations(locationRows);
           setProducts(catalog);
           setBatches(batchRows);
           setExpenses(expenseRows);
-          setStatus(text(`${saleRows.length} sales in this period`, `${saleRows.length} penjualan pada periode ini`));
+          const returnNote = returnRows.length > 0 ? text(` and ${returnRows.length} ${returnRows.length === 1 ? "return" : "returns"}`, ` dan ${returnRows.length} retur`) : text("", "");
+          setStatus(text(`${saleRows.length} sales${returnNote.en} in this period`, `${saleRows.length} penjualan${returnNote.id} pada periode ini`));
         })
         .catch((error: unknown) => { if (active) setStatus(error instanceof Error ? text(error.message) : text("Could not load the report.", "Gagal memuat laporan.")); });
     }, 0);
@@ -115,7 +119,9 @@ export default function ReportsPage() {
 
   // One location's sales, or all of them. Expenses belong to the whole business, so only "all" counts them.
   const shownSales = useMemo(() => (place === "all" ? sales : sales.filter((sale) => (sale.locationId ?? "main") === place)), [place, sales]);
-  const report = useMemo(() => (range ? buildSalesReport(shownSales, range.from, range.to) : null), [range, shownSales]);
+  // A return counts at the shop the goods were sold from.
+  const shownReturns = useMemo(() => (place === "all" ? saleReturns : saleReturns.filter((row) => (row.locationId ?? "main") === place)), [place, saleReturns]);
+  const report = useMemo(() => (range ? buildSalesReport(shownSales, range.from, range.to, shownReturns) : null), [range, shownReturns, shownSales]);
   const pnl = useMemo(() => (report ? buildProfitAndLoss(report, place === "all" ? expenses : []) : null), [expenses, place, report]);
   const placeName = (id: string | null | undefined) => (id ? locations.find((location) => location.id === id)?.name ?? t("Deleted location", "Lokasi terhapus") : t("Main shop", "Toko utama"));
   // Revenue (before tax), cost and profit for each place that sold something.
@@ -124,10 +130,16 @@ export default function ReportsPage() {
     for (const sale of sales) {
       const key = sale.locationId ?? "main";
       const row = rows.get(key) ?? { id: sale.locationId ?? null, transactions: 0, revenue: 0, cost: 0 };
-      rows.set(key, { ...row, transactions: row.transactions + 1, revenue: row.revenue + sale.total - (sale.tax ?? 0), cost: row.cost + sale.items.reduce((sum, item) => sum + item.quantity * (item.unitCost ?? 0), 0) });
+      rows.set(key, { ...row, transactions: row.transactions + 1, revenue: row.revenue + sale.total - (sale.tax ?? 0) - (sale.deliveryFee ?? 0), cost: row.cost + sale.items.reduce((sum, item) => sum + item.quantity * (item.unitCost ?? 0), 0) });
+    }
+    for (const saleReturn of saleReturns) {
+      const key = saleReturn.locationId ?? "main";
+      const row = rows.get(key) ?? { id: saleReturn.locationId ?? null, transactions: 0, revenue: 0, cost: 0 };
+      const costBack = saleReturn.restock ? saleReturn.items.reduce((sum, item) => sum + item.quantity * item.unitCost, 0) : 0;
+      rows.set(key, { ...row, revenue: row.revenue - (saleReturn.refund - saleReturn.taxBack), cost: row.cost - costBack });
     }
     return Array.from(rows.values()).sort((left, right) => right.revenue - left.revenue);
-  }, [sales]);
+  }, [saleReturns, sales]);
   // Units sold with no cost recorded make profit look higher than it is, so the report says so.
   const unitsWithoutCost = useMemo(() => shownSales.reduce((sum, sale) => sum + sale.items.filter((item) => !item.unitCost).reduce((lineSum, item) => lineSum + item.quantity, 0), 0), [shownSales]);
 
@@ -200,7 +212,7 @@ export default function ReportsPage() {
                 { label: t("Revenue", "Pendapatan"), value: formatMoney(report.revenue), note: t(`${report.transactions} transactions`, `${report.transactions} transaksi`) },
                 { label: t("Gross profit", "Laba kotor"), value: formatMoney(pnl.grossProfit), note: t(`${pnl.grossMargin.toFixed(1)}% of revenue, after product cost`, `${pnl.grossMargin.toFixed(1)}% dari pendapatan, setelah HPP`) },
                 { label: t("Net profit", "Laba bersih"), value: formatMoney(pnl.netProfit), note: t(`After ${formatMoney(pnl.expenses)} expenses`, `Setelah biaya ${formatMoney(pnl.expenses)}`) },
-                { label: t("Units sold", "Unit terjual"), value: String(report.units), note: t(`Average ticket ${formatMoney(report.averageTicket)}`, `Rata-rata transaksi ${formatMoney(report.averageTicket)}`) },
+                { label: t("Units sold", "Unit terjual"), value: String(report.units), note: report.returnedUnits > 0 ? t(`After ${report.returnedUnits} returned · average ticket ${formatMoney(report.averageTicket)}`, `Setelah ${report.returnedUnits} diretur · rata-rata transaksi ${formatMoney(report.averageTicket)}`) : t(`Average ticket ${formatMoney(report.averageTicket)}`, `Rata-rata transaksi ${formatMoney(report.averageTicket)}`) },
               ].map((card) => (
                 <div className="surface p-5" key={card.label}>
                   <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-subtle">{card.label}</p>
@@ -217,6 +229,7 @@ export default function ReportsPage() {
                 [t("Revenue", "Pendapatan"), money(pnl.revenue)],
                 [t("Cost of goods sold", "Harga pokok penjualan"), -money(pnl.cogs)],
                 [t("Gross profit", "Laba kotor"), money(pnl.grossProfit)],
+                ...(pnl.deliveryFees > 0 ? [[t("Delivery fees charged", "Ongkir dari pelanggan"), money(pnl.deliveryFees)]] : []),
                 ...pnl.byCategory.map((line) => [tx(expenseCategoryLabels[line.category]), -money(line.amount)]),
                 [t("Total expenses", "Total biaya"), -money(pnl.expenses)],
                 [t("Net profit", "Laba bersih"), money(pnl.netProfit)],
@@ -225,9 +238,10 @@ export default function ReportsPage() {
               {place !== "all" ? <p className="mb-4 rounded-2xl bg-white/60 px-4 py-3 text-sm text-muted">{t(`Sales at ${place === "main" ? placeName(null) : placeName(place)} only. Expenses are for the whole business, so they are left out: net profit here is before expenses.`, `Hanya penjualan di ${place === "main" ? placeName(null) : placeName(place)}. Biaya berlaku untuk seluruh usaha, jadi tidak dihitung: laba bersih di sini sebelum biaya.`)}</p> : null}
               {unitsWithoutCost > 0 ? <p className="mb-4 rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-brand-strong">{t(`${unitsWithoutCost} unit(s) were sold with no cost (HPP) recorded, so profit is overstated. Set each product's cost on the Catalog page; later sales will use it.`, `${unitsWithoutCost} unit terjual tanpa HPP, sehingga laba terlihat lebih besar. Isi HPP tiap produk di halaman Katalog; penjualan berikutnya akan memakainya.`)}</p> : null}
               <div className="inset-panel max-w-2xl overflow-hidden text-sm">
-                <div className="flex justify-between px-4 py-3"><span>{t("Revenue", "Pendapatan")}{report.discounts > 0 ? <span className="block text-xs text-muted">{t(`After ${formatMoney(report.discounts)} in discounts and points`, `Setelah diskon dan poin ${formatMoney(report.discounts)}`)}</span> : null}{report.tax > 0 ? <span className="block text-xs text-muted">{t(`Tax collected ${formatMoney(report.tax)} is not counted as revenue`, `Pajak terkumpul ${formatMoney(report.tax)} tidak dihitung sebagai pendapatan`)}</span> : null}</span><span className="font-semibold">{formatMoney(pnl.revenue)}</span></div>
+                <div className="flex justify-between px-4 py-3"><span>{t("Revenue", "Pendapatan")}{report.discounts > 0 ? <span className="block text-xs text-muted">{t(`After ${formatMoney(report.discounts)} in discounts and points`, `Setelah diskon dan poin ${formatMoney(report.discounts)}`)}</span> : null}{report.returns > 0 ? <span className="block text-xs text-muted">{t(`After ${formatMoney(report.returns)} given back on ${report.returnCount} ${report.returnCount === 1 ? "return" : "returns"}`, `Setelah ${formatMoney(report.returns)} dikembalikan pada ${report.returnCount} retur`)}</span> : null}{report.tax > 0 ? <span className="block text-xs text-muted">{t(`Tax collected ${formatMoney(report.tax)} is not counted as revenue`, `Pajak terkumpul ${formatMoney(report.tax)} tidak dihitung sebagai pendapatan`)}</span> : null}</span><span className="font-semibold">{formatMoney(pnl.revenue)}</span></div>
                 <div className="flex justify-between border-t border-ink/10 px-4 py-3 text-muted"><span>− {t("Cost of goods sold (HPP)", "Harga pokok penjualan (HPP)")}</span><span>{formatMoney(pnl.cogs)}</span></div>
                 <div className="flex justify-between border-t border-ink/10 bg-white/50 px-4 py-3 font-semibold"><span>{t("Gross profit", "Laba kotor")} <span className="font-normal text-muted">· {pnl.grossMargin.toFixed(1)}%</span></span><span>{formatMoney(pnl.grossProfit)}</span></div>
+                {pnl.deliveryFees > 0 ? <div className="flex justify-between border-t border-ink/10 px-4 py-3 text-muted"><span>+ {t("Delivery fees charged", "Ongkir dari pelanggan")}</span><span>{formatMoney(pnl.deliveryFees)}</span></div> : null}
                 {pnl.byCategory.length === 0 ? <div className="border-t border-ink/10 px-4 py-3 text-muted">{t("No expenses recorded in this period.", "Tidak ada biaya tercatat pada periode ini.")}</div> : pnl.byCategory.map((line) => (
                   <div className="flex justify-between border-t border-ink/10 px-4 py-3 text-muted" key={line.category}><span>− {tx(expenseCategoryLabels[line.category])}</span><span>{formatMoney(line.amount)}</span></div>
                 ))}

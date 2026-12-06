@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { AppNav } from "@/components/top-nav";
 import { getLocations, type Location } from "@/lib/locations/repository";
 import { getRecentSales, type SaleRecord } from "@/lib/sales/history";
+import { getRefundTotals } from "@/lib/sales/returns";
 import { text, useLocale, type Text } from "@/lib/locale";
 
 export default function SalesPage() {
@@ -15,12 +16,15 @@ export default function SalesPage() {
   const [locations, setLocations] = useState<Location[]>([]);
   // "all", "main" or a location id.
   const [place, setPlace] = useState("all");
+  // Money given back on returns, for each listed sale that had one.
+  const [refunds, setRefunds] = useState<Record<string, number>>({});
 
   async function loadSales() {
     try {
       const [records, rows] = await Promise.all([getRecentSales(), getLocations()]);
       setSales(records);
       setLocations(rows);
+      setRefunds(await getRefundTotals(records.map((record) => record.id)).catch(() => ({})));
       setStatus(text(`${records.length} recent sales`, `${records.length} penjualan terbaru`));
     } catch (error) {
       setStatus(error instanceof Error ? text(error.message) : text("Could not load sales.", "Gagal memuat penjualan."));
@@ -48,7 +52,7 @@ export default function SalesPage() {
         <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3"><div className="surface p-5"><p className="text-xs uppercase tracking-[0.14em] text-muted">{t("Revenue", "Pendapatan")}</p><p className="mt-2 text-2xl font-semibold">{formatMoney(total)}</p></div><div className="surface p-5"><p className="text-xs uppercase tracking-[0.14em] text-muted">{t("Transactions", "Transaksi")}</p><p className="mt-2 text-2xl font-semibold">{visibleSales.length}</p></div><div className="surface p-5"><p className="text-xs uppercase tracking-[0.14em] text-muted">{t("Average ticket", "Rata-rata transaksi")}</p><p className="mt-2 text-2xl font-semibold">{formatMoney(averageTicket)}</p></div></div>
         <div className="mb-4 flex items-center justify-between text-sm text-muted"><span>{tx(status)} · {range === "today" ? t("today", "hari ini") : t("last 50 sales", "50 penjualan terakhir")}</span><button className="text-brand-strong hover:text-ink" onClick={() => void loadSales()} type="button">{t("Refresh", "Muat ulang")}</button></div>
         <div className="mb-6 flex gap-5 text-sm text-muted">{Object.entries(paymentTotals).map(([method, amount]) => <span key={method}>{paymentLabel(method)}: <strong className="text-ink">{formatMoney(amount)}</strong></span>)}</div>
-        <div className="overflow-hidden surface"><div className="grid grid-cols-[minmax(0,1fr)_76px_92px] gap-3 sm:grid-cols-[minmax(0,1fr)_150px_110px] border-b border-ink/10 px-5 py-3 text-xs font-bold uppercase tracking-[0.14em] text-muted"><span>{t("Sale", "Penjualan")}</span><span>{t("Payment", "Pembayaran")}</span><span className="text-right">Total</span></div>{visibleSales.length === 0 ? <p className="p-8 text-sm text-muted">{t("No completed sales for this period.", "Tidak ada penjualan selesai pada periode ini.")}</p> : visibleSales.map((sale) => <a className="grid grid-cols-[minmax(0,1fr)_76px_92px] gap-3 sm:grid-cols-[minmax(0,1fr)_150px_110px] items-center border-b border-ink/10 px-5 py-4 transition last:border-0 hover:bg-white/60" href={`/sales/${sale.id}`} key={sale.id}><div className="min-w-0"><p className="truncate font-mono text-xs text-muted">{sale.id}</p><p className="mt-1 text-sm">{formatDate(sale.createdAt)}{locations.length > 0 ? <span className="text-xs text-muted"> · {placeName(sale.locationId)}</span> : null}</p></div><span className="text-sm">{paymentLabel(sale.paymentMethod)}</span><span className="text-right font-semibold">{formatMoney(sale.total)}</span></a>)}</div>
+        <div className="overflow-hidden surface"><div className="grid grid-cols-[minmax(0,1fr)_76px_92px] gap-3 sm:grid-cols-[minmax(0,1fr)_150px_110px] border-b border-ink/10 px-5 py-3 text-xs font-bold uppercase tracking-[0.14em] text-muted"><span>{t("Sale", "Penjualan")}</span><span>{t("Payment", "Pembayaran")}</span><span className="text-right">Total</span></div>{visibleSales.length === 0 ? <p className="p-8 text-sm text-muted">{t("No completed sales for this period.", "Tidak ada penjualan selesai pada periode ini.")}</p> : visibleSales.map((sale) => <a className="grid grid-cols-[minmax(0,1fr)_76px_92px] gap-3 sm:grid-cols-[minmax(0,1fr)_150px_110px] items-center border-b border-ink/10 px-5 py-4 transition last:border-0 hover:bg-white/60" href={`/sales/${sale.id}`} key={sale.id}><div className="min-w-0"><p className="truncate font-mono text-xs text-muted">{sale.id}</p><p className="mt-1 text-sm">{formatDate(sale.createdAt)}{locations.length > 0 ? <span className="text-xs text-muted"> · {placeName(sale.locationId)}</span> : null}{refunds[sale.id] !== undefined ? <span className="text-xs text-brand-strong"> · {refunds[sale.id] > 0 ? t(`returned, ${formatMoney(refunds[sale.id])} given back`, `diretur, ${formatMoney(refunds[sale.id])} dikembalikan`) : t("returned", "diretur")}</span> : null}</p></div><span className="text-sm">{paymentLabel(sale.paymentMethod)}</span><span className="text-right font-semibold">{formatMoney(sale.total)}</span></a>)}</div>
       </div>
     </main>
   );

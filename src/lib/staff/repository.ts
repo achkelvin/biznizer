@@ -206,9 +206,9 @@ export async function getSalesByUser(fromKey: string, toKey: string): Promise<Re
   const supabase = createClient();
   const totals: Record<string, number> = {};
   for (let page = 0; ; page += 1) {
-    const { data, error } = await supabase.from("sales").select("user_id, total, tax").eq("store_id", storeId).gte("created_at", from.toISOString()).lt("created_at", to.toISOString()).range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
+    const { data, error } = await supabase.from("sales").select("user_id, total, tax, delivery_fee").eq("store_id", storeId).gte("created_at", from.toISOString()).lt("created_at", to.toISOString()).range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
     if (error) throw error;
-    for (const row of data as Array<{ user_id: string; total: number | string; tax: number | string | null }>) totals[row.user_id] = (totals[row.user_id] ?? 0) + Number(row.total) - Number(row.tax ?? 0);
+    for (const row of data as Array<{ user_id: string; total: number | string; tax: number | string | null; delivery_fee: number | string | null }>) totals[row.user_id] = (totals[row.user_id] ?? 0) + Number(row.total) - Number(row.tax ?? 0) - Number(row.delivery_fee ?? 0);
     if (data.length < PAGE_SIZE) return totals;
   }
 }

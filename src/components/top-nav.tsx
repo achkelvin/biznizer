@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useEffect, type ReactNode } from "react";
 
 type AppNavProps = {
   title: string;
@@ -8,6 +10,11 @@ type AppNavProps = {
 };
 
 export function AppNav({ title, subtitle, right }: AppNavProps) {
+  // The browser tab names the page, in the language in use.
+  useEffect(() => {
+    document.title = `${title} · Biznizer`;
+  }, [title]);
+
   return (
     <header className="glass-bar sticky top-14 z-20 px-5 py-4 sm:px-8 lg:top-0 lg:px-10">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2">

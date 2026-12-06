@@ -32,6 +32,8 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+# The template with placeholder values is committed; real values stay in .env.local.
+!.env.example
 
 # vercel
 .vercel

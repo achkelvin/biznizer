@@ -9,15 +9,44 @@ export type TeamMember = {
   role: StoreRole;
 };
 
+/** How long a looked-up role is reused, so moving between pages does not ask the database each time. */
+const ROLE_CACHE_MS = 60_000;
+let cachedRole: { key: string; at: number; role: Promise<StoreRole | null> } | null = null;
+
+/** Forgets the remembered role, so the next page asks the database again (after changing team roles). */
+export function forgetCurrentRole() {
+  cachedRole = null;
+}
+
+/**
+ * The signed-in person's role in this store, for showing or hiding parts of a page. It uses the
+ * session kept in this browser rather than asking the Auth server again (getUser): the proxy
+ * checks the login on every page load and the database checks it on every request, so a
+ * tampered session still gets no data.
+ */
 export async function getCurrentUserRole(): Promise<StoreRole | null> {
   if (isAuthDisabled()) return DEMO_ROLE;
   const supabase = createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const { data: { session } } = await supabase.auth.getSession();
+  const user = session?.user;
   if (!user) return null;
 
   const storeId = getStoreId();
   if (!storeId) return null;
 
+  const key = `${user.id}:${storeId}`;
+  if (cachedRole && cachedRole.key === key && Date.now() - cachedRole.at < ROLE_CACHE_MS) return cachedRole.role;
+  const role = lookUpRole(supabase, storeId, user.id);
+  cachedRole = { key, at: Date.now(), role };
+  // No role found, or the lookup failed: ask again next time rather than remember it.
+  const forgetIfEmpty = (value: StoreRole | null) => {
+    if (value === null && cachedRole?.role === role) cachedRole = null;
+  };
+  role.then(forgetIfEmpty, () => forgetIfEmpty(null));
+  return role;
+}
+
+async function lookUpRole(supabase: ReturnType<typeof createClient>, storeId: string, userId: string): Promise<StoreRole | null> {
   const { data: roleFromDatabase, error: roleError } = await supabase.rpc("store_member_role", {
     target_store_id: storeId,
   });
@@ -30,7 +59,7 @@ export async function getCurrentUserRole(): Promise<StoreRole | null> {
     .from("organization_members")
     .select("role")
     .eq("organization_id", store.organization_id)
-    .eq("user_id", user.id)
+    .eq("user_id", userId)
     .maybeSingle();
 
   if (membershipError || !membership) return null;
@@ -66,6 +95,7 @@ export async function setTeamMemberRole(userId: string, role: StoreRole) {
   if (storeError) throw storeError;
 
   const { error } = await supabase.from("organization_members").upsert({ organization_id: store.organization_id, user_id: userId, role }, { onConflict: "organization_id,user_id" });
+  forgetCurrentRole();
   if (error) throw error;
 }
 
@@ -83,5 +113,6 @@ export async function removeTeamMember(userId: string) {
   if (storeError) throw storeError;
 
   const { error } = await supabase.from("organization_members").delete().eq("organization_id", store.organization_id).eq("user_id", userId);
+  forgetCurrentRole();
   if (error) throw error;
 }

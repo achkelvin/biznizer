@@ -15,6 +15,7 @@ import type { StockCount } from "@/lib/stock-counts/repository";
 import type { PriceLevel } from "@/lib/price-lists/repository";
 import type { CustomerTier } from "@/lib/tiers/repository";
 import type { ManualEntry } from "@/lib/accounting/journal";
+import type { SaleReturn } from "@/lib/sales/returns";
 import type { Attendance, Staff } from "@/lib/staff/repository";
 import type { PayrollRun } from "@/lib/staff/payroll";
 import type { ProductPromo, StampSettings } from "@/lib/promos/repository";
@@ -86,6 +87,7 @@ export class BiznizerDatabase extends Dexie {
   // One row per product changed on the Online store page; id is the product's id. Products without a row are sold online.
   demoOnlineListings!: EntityTable<{ id: string; sellOnline: boolean; description: string }, "id">;
   demoOnlineOrders!: EntityTable<OnlineOrder, "id">;
+  demoReturns!: EntityTable<SaleReturn, "id">;
   // Sales put aside at the POS. Kept on this device in both modes.
   heldSales!: EntityTable<HeldSale, "id">;
 
@@ -191,6 +193,9 @@ export class BiznizerDatabase extends Dexie {
       demoOnlineSettings: "id",
       demoOnlineListings: "id",
       demoOnlineOrders: "id, createdAt",
+    });
+    this.version(21).stores({
+      demoReturns: "id, saleId, shiftId, createdAt",
     });
   }
 }

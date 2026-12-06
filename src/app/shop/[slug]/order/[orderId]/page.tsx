@@ -64,7 +64,7 @@ export default function OrderStatusPage({ params }: { params: Promise<{ slug: st
     );
   }
 
-  const totals = onlineTotals(order.itemsTotal, order.taxPct, order.roundingStep);
+  const totals = onlineTotals(order.itemsTotal, order.taxPct, order.roundingStep, order.deliveryFee);
   const cancelled = order.status === "cancelled";
   const stepIndex = STEPS.indexOf(order.status);
   const stepLabel = (step: OnlineOrderStatus) => {
@@ -115,19 +115,20 @@ export default function OrderStatusPage({ params }: { params: Promise<{ slug: st
         <section className="surface p-5 sm:p-6">
           <h2 className="text-lg font-semibold">{order.fulfilment === "delivery" ? t("To be delivered", "Akan dikirim") : t("To pick up at the shop", "Diambil di toko")}</h2>
           <ul className="mt-3 divide-y divide-ink/10 text-sm">
-            {order.items.map((item) => (
-              <li className="flex justify-between gap-3 py-2.5" key={item.name}>
+            {order.items.map((item, index) => (
+              <li className="flex justify-between gap-3 py-2.5" key={`${item.name}-${index}`}>
                 <span>{item.quantity} × {item.name}{item.promoName ? <span className="ml-1 text-xs font-semibold text-success">{item.promoName}</span> : null}</span>
-                <span className="font-semibold">{rupiah(item.quantity * item.unitPrice)}</span>
+                <span className={`font-semibold ${item.unitPrice === 0 ? "text-success" : ""}`}>{item.unitPrice === 0 ? t("Free", "Gratis") : rupiah(item.quantity * item.unitPrice)}</span>
               </li>
             ))}
           </ul>
           <dl className="mt-3 space-y-1 border-t border-ink/10 pt-3 text-sm">
             {totals.tax ? <div className="flex justify-between"><dt className="text-muted">{t(`Tax ${order.taxPct}%`, `Pajak ${order.taxPct}%`)}</dt><dd>{rupiah(totals.tax)}</dd></div> : null}
             {totals.rounding ? <div className="flex justify-between"><dt className="text-muted">{t("Rounding", "Pembulatan")}</dt><dd>{rupiah(totals.rounding)}</dd></div> : null}
+            {totals.deliveryFee ? <div className="flex justify-between"><dt className="text-muted">{t("Delivery", "Ongkir")}</dt><dd>{rupiah(totals.deliveryFee)}</dd></div> : null}
             <div className="flex justify-between text-base font-semibold"><dt>{t("Total", "Total")}</dt><dd>{rupiah(totals.total)}</dd></div>
           </dl>
-          {order.fulfilment === "delivery" ? <p className="mt-2 text-xs text-muted">{t("Delivery cost, if any, is agreed with the shop.", "Ongkos kirim, jika ada, disepakati dengan toko.")}</p> : null}
+          {order.fulfilment === "delivery" && !order.deliveryFee ? <p className="mt-2 text-xs text-muted">{t("Delivery cost, if any, is agreed with the shop.", "Ongkos kirim, jika ada, disepakati dengan toko.")}</p> : null}
           {order.instructions && !cancelled ? <p className="mt-4 whitespace-pre-line rounded-xl bg-brand-soft/60 px-3 py-2 text-xs leading-5 text-ink">{order.instructions}</p> : null}
         </section>
 

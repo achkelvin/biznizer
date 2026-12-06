@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
 import { AppNav } from "@/components/top-nav";
@@ -99,7 +100,7 @@ export default function ShiftsPage() {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[
             { label: t("Sales", "Penjualan"), value: String(summary.salesCount), note: formatMoney(summary.salesTotal) },
-            { label: t("Money received", "Uang diterima"), value: formatMoney(summary.received), note: t("all methods", "semua metode") },
+            { label: t("Money received", "Uang diterima"), value: formatMoney(summary.received), note: summary.refunds > 0 ? t(`all methods · ${formatMoney(summary.refunds)} given back`, `semua metode · ${formatMoney(summary.refunds)} dikembalikan`) : t("all methods", "semua metode") },
             { label: t("Discounts", "Diskon"), value: formatMoney(summary.discounts), note: summary.tax > 0 ? `${t("tax", "pajak")} ${formatMoney(summary.tax)}` : "" },
             { label: t("Not paid yet", "Belum dibayar"), value: formatMoney(summary.unpaid), note: t("pay later", "bayar nanti") },
           ].map((card) => (
@@ -123,6 +124,9 @@ export default function ShiftsPage() {
           <div className="flex justify-between border-t border-ink/10 px-4 py-2.5"><span>+ {t("Cash payments", "Pembayaran tunai")}</span><span>{formatMoney(summary.byMethod.cash ?? 0)}</span></div>
           {detail.cashMoves.map((cashMove) => (
             <div className="flex justify-between border-t border-ink/10 px-4 py-2.5 text-muted" key={cashMove.id}><span>{cashMove.amount > 0 ? "+" : "−"} {cashMove.reason || (cashMove.amount > 0 ? t("Cash in", "Kas masuk") : t("Cash out", "Kas keluar"))}</span><span>{formatMoney(Math.abs(cashMove.amount))}</span></div>
+          ))}
+          {detail.refunds.filter((refund) => refund.method === "cash").map((refund) => (
+            <div className="flex justify-between border-t border-ink/10 px-4 py-2.5 text-muted" key={refund.id}><span>− {t("Refund", "Pengembalian dana")} <Link className="underline underline-offset-2 hover:text-ink" href={`/sales/${refund.saleId}`}>{refund.number}</Link></span><span>{formatMoney(refund.amount)}</span></div>
           ))}
           <div className="flex justify-between border-t border-ink/20 bg-white/60 px-4 py-3 font-semibold"><span>{t("Should be in the drawer", "Seharusnya di laci")}</span><span>{formatMoney(closed ? detail.shift.expectedCash ?? summary.expectedCash : summary.expectedCash)}</span></div>
           {closed ? (

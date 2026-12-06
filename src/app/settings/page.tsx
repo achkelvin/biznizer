@@ -4,14 +4,17 @@ import { FormEvent, useEffect, useState } from "react";
 
 import { AppNav } from "@/components/top-nav";
 import { text, useLocale, type Text } from "@/lib/locale";
-import { DEFAULT_SETTINGS, getStoreSettings, ROUNDING_STEPS, saveStoreSettings, type RoundingStep } from "@/lib/settings/repository";
+import { DEFAULT_SETTINGS, getStoreSettings, ROUNDING_STEPS, saveStoreSettings, TIME_ZONES, type RoundingStep, type TimeZone } from "@/lib/settings/repository";
+
+/** How each Indonesian time zone is shown. */
+const ZONE_LABELS: Record<TimeZone, string> = { "Asia/Jakarta": "WIB · Jakarta (UTC+7)", "Asia/Makassar": "WITA · Makassar, Bali (UTC+8)", "Asia/Jayapura": "WIT · Jayapura (UTC+9)" };
 import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
 
 export default function SettingsPage() {
   const { formatMoney, t, tx } = useLocale();
   const [role, setRole] = useState<StoreRole | null>(null);
   const [roleLoaded, setRoleLoaded] = useState(false);
-  const [form, setForm] = useState({ taxPct: "", roundingStep: 0 as RoundingStep, receiptFooter: "", invoiceHeader: "", invoiceNotes: "", invoiceDueDays: String(DEFAULT_SETTINGS.invoiceDueDays) });
+  const [form, setForm] = useState({ taxPct: "", roundingStep: 0 as RoundingStep, receiptFooter: "", invoiceHeader: "", invoiceNotes: "", invoiceDueDays: String(DEFAULT_SETTINGS.invoiceDueDays), timeZone: DEFAULT_SETTINGS.timeZone });
   const [status, setStatus] = useState<Text>(text("Loading settings...", "Memuat pengaturan..."));
   const [isSaving, setIsSaving] = useState(false);
 
@@ -20,7 +23,7 @@ export default function SettingsPage() {
       Promise.all([getCurrentUserRole(), getStoreSettings()])
         .then(([currentRole, settings]) => {
           setRole(currentRole);
-          setForm({ taxPct: settings.taxPct ? String(settings.taxPct) : "", roundingStep: settings.roundingStep, receiptFooter: settings.receiptFooter, invoiceHeader: settings.invoiceHeader, invoiceNotes: settings.invoiceNotes, invoiceDueDays: String(settings.invoiceDueDays) });
+          setForm({ taxPct: settings.taxPct ? String(settings.taxPct) : "", roundingStep: settings.roundingStep, receiptFooter: settings.receiptFooter, invoiceHeader: settings.invoiceHeader, invoiceNotes: settings.invoiceNotes, invoiceDueDays: String(settings.invoiceDueDays), timeZone: settings.timeZone });
           setStatus(text("Settings loaded", "Pengaturan dimuat"));
         })
         .catch((error: unknown) => setStatus(error instanceof Error ? text(error.message) : text("Could not load settings.", "Gagal memuat pengaturan.")))
@@ -34,7 +37,7 @@ export default function SettingsPage() {
     setIsSaving(true);
     setStatus(text("Saving settings...", "Menyimpan pengaturan..."));
     try {
-      await saveStoreSettings({ taxPct: Number(form.taxPct) || 0, roundingStep: form.roundingStep, receiptFooter: form.receiptFooter, invoiceHeader: form.invoiceHeader, invoiceNotes: form.invoiceNotes, invoiceDueDays: form.invoiceDueDays === "" ? 0 : Number(form.invoiceDueDays) });
+      await saveStoreSettings({ taxPct: Number(form.taxPct) || 0, roundingStep: form.roundingStep, receiptFooter: form.receiptFooter, invoiceHeader: form.invoiceHeader, invoiceNotes: form.invoiceNotes, invoiceDueDays: form.invoiceDueDays === "" ? 0 : Number(form.invoiceDueDays), timeZone: form.timeZone });
       setStatus(text("Settings saved", "Pengaturan tersimpan"));
     } catch (error) {
       setStatus(error instanceof Error ? text(error.message) : text("Could not save settings.", "Gagal menyimpan pengaturan."));
@@ -82,6 +85,14 @@ export default function SettingsPage() {
             <label className="block text-sm font-semibold text-ink">
               {t("Receipt footer", "Catatan kaki struk")}
               <textarea className="input-field min-h-20 resize-none" placeholder={t("e.g. Thank you! Follow us @vinoux.id", "mis. Terima kasih! Ikuti kami @vinoux.id")} value={form.receiptFooter} onChange={(event) => setForm({ ...form, receiptFooter: event.target.value })} />
+            </label>
+
+            <label className="block text-sm font-semibold text-ink">
+              {t("Shop's time zone", "Zona waktu toko")}
+              <select className="input-field" value={form.timeZone} onChange={(event) => setForm({ ...form, timeZone: event.target.value as TimeZone })}>
+                {TIME_ZONES.map((zone) => <option key={zone} value={zone}>{ZONE_LABELS[zone]}</option>)}
+              </select>
+              <span className="mt-1 block text-xs font-normal leading-5 text-muted">{t("Promo days and hours (happy hours) follow this clock, at the till and in the online store.", "Hari dan jam promo (happy hour) mengikuti jam ini, di kasir dan di toko online.")}</span>
             </label>
           </div>
 

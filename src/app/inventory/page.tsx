@@ -21,8 +21,9 @@ const reasonLabels: Record<string, Text> = {
   stock_take: text("Stock take", "Stok opname"),
 };
 
-// Stock changes made by the Consignment page. Shown in the history, not offered in the form.
-const consignmentReasonLabels: Record<string, Text> = {
+// Stock changes made by other pages (Consignment, returns on a receipt). Shown in the history, not offered in the form.
+const otherReasonLabels: Record<string, Text> = {
+  sale_return: text("Returned by a customer", "Retur dari pelanggan"),
   consignment_out: text("Left with a partner (consignment)", "Dititipkan ke mitra (konsinyasi)"),
   consignment_back: text("Back from a partner (consignment)", "Kembali dari mitra (konsinyasi)"),
   consignment_in: text("From a supplier (consignment)", "Titipan pemasok (konsinyasi)"),
@@ -144,7 +145,7 @@ export default function InventoryPage() {
                   <div className="flex items-center justify-between gap-4 border-b border-ink/10 pb-3 last:border-0" key={movement.id}>
                     <div>
                       <p className="font-semibold text-ink">{movement.productName}</p>
-                      <p className="text-xs text-muted">{reasonLabels[movement.reason] ?? consignmentReasonLabels[movement.reason] ? tx(reasonLabels[movement.reason] ?? consignmentReasonLabels[movement.reason]) : movement.reason}{movement.reference ? ` · ${movement.reference}` : ""}{locations.length > 0 ? ` · ${placeName(movement.locationId)}` : ""}</p>
+                      <p className="text-xs text-muted">{reasonLabels[movement.reason] ?? otherReasonLabels[movement.reason] ? tx(reasonLabels[movement.reason] ?? otherReasonLabels[movement.reason]) : movement.reason}{movement.reference ? ` · ${movement.reference}` : ""}{locations.length > 0 ? ` · ${placeName(movement.locationId)}` : ""}</p>
                     </div>
                     <div className="text-right">
                       <p className={`font-semibold ${movement.quantityDelta > 0 ? "text-success" : "text-brand-strong"}`}>

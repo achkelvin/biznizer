@@ -20,6 +20,7 @@ import {
   demoSetOnlineOrderStatus,
 } from "@/lib/demo/store";
 import { getStoreId, isAuthDisabled } from "@/lib/env";
+import type { ProductPromo } from "@/lib/promos/repository";
 import type { PaymentMethod } from "@/lib/sales/repository";
 import { createClient } from "@/lib/supabase/client";
 
@@ -37,9 +38,16 @@ export type OnlineStoreSettings = {
   delivery: boolean;
   /** Shown at checkout: how to pay, where to pick up, delivery areas. */
   instructions: string;
+  /** Added to delivery orders, on top of tax and rounding. 0 means delivery costs nothing. */
+  deliveryFee: number;
+  /** Delivery is free once the goods come to this much. 0 means it is never free. */
+  freeDeliveryFrom: number;
 };
 
-export const DEFAULT_ONLINE: OnlineStoreSettings = { enabled: false, slug: "", displayName: "", tagline: "", whatsapp: "", pickup: true, delivery: true, instructions: "" };
+export const DEFAULT_ONLINE: OnlineStoreSettings = { enabled: false, slug: "", displayName: "", tagline: "", whatsapp: "", pickup: true, delivery: true, instructions: "", deliveryFee: 0, freeDeliveryFrom: 0 };
+
+/** The most a delivery fee or free-delivery amount can be: 100 million. */
+const MAX_DELIVERY_AMOUNT = 100_000_000;
 
 /** Same rule as the database: 3 to 40 lower-case letters, digits and dashes, not starting or ending with a dash. */
 export const isValidSlug = (slug: string) => /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(slug);
@@ -55,17 +63,30 @@ export function validateOnlineSettings(settings: OnlineStoreSettings): OnlineSto
   if (!settings.pickup && !settings.delivery) throw new Error("Offer pickup, delivery or both.");
   const clean = { ...settings, slug, displayName: settings.displayName.trim(), tagline: settings.tagline.trim(), whatsapp: settings.whatsapp.trim(), instructions: settings.instructions.trim() };
   if (clean.displayName.length > 80 || clean.tagline.length > 160 || clean.instructions.length > 1000) throw new Error("The name, tagline or instructions are too long.");
-  return clean;
+  for (const amount of [settings.deliveryFee, settings.freeDeliveryFrom]) {
+    if (!Number.isFinite(amount) || amount < 0 || amount > MAX_DELIVERY_AMOUNT) throw new Error("The delivery fee and the free delivery amount must be 0 or more.");
+  }
+  return { ...clean, deliveryFee: Math.round(settings.deliveryFee), freeDeliveryFrom: Math.round(settings.freeDeliveryFrom) };
 }
 
 // ---------- Prices and totals ----------
 
-/** Tax and rounding on top of the items, the way the shop will record the sale. */
-export function onlineTotals(itemsTotal: number, taxPct: number, roundingStep: number) {
+/**
+ * Tax and rounding on the items, then the delivery fee on top, the way the shop will record the sale.
+ * Tax and rounding cover the goods only, as accept_online_order() does in Supabase.
+ */
+export function onlineTotals(itemsTotal: number, taxPct: number, roundingStep: number, deliveryFee = 0) {
   const tax = Math.round((itemsTotal * taxPct) / 100);
   const beforeRounding = itemsTotal + tax;
   const rounding = roundingStep > 0 ? Math.round(beforeRounding / roundingStep) * roundingStep - beforeRounding : 0;
-  return { tax, rounding, total: beforeRounding + rounding };
+  return { tax, rounding, deliveryFee, total: beforeRounding + rounding + deliveryFee };
+}
+
+/** The delivery fee for an order, as place_online_order() works it out: none for pickup, none once the goods reach the free amount. */
+export function deliveryFeeFor(itemsTotal: number, fulfilment: Fulfilment, shop: { deliveryFee: number; freeDeliveryFrom: number }) {
+  if (fulfilment !== "delivery") return 0;
+  if (shop.freeDeliveryFrom > 0 && itemsTotal >= shop.freeDeliveryFrom) return 0;
+  return shop.deliveryFee;
 }
 
 /** Rupiah for customers, whatever currency the shop's own screens use. */
@@ -85,6 +106,8 @@ export type StorefrontProduct = {
   id: string;
   name: string;
   category: string | null;
+  /** For category promos and offers. */
+  categoryId: string | null;
   description: string;
   /** The normal price. */
   price: number;
@@ -104,7 +127,11 @@ export type Storefront = {
   instructions: string;
   taxPct: number;
   roundingStep: number;
+  deliveryFee: number;
+  freeDeliveryFrom: number;
   products: StorefrontProduct[];
+  /** Running "buy X get Y" offers, so the basket shows the same free items place_online_order() gives. */
+  offers: ProductPromo[];
 };
 
 export type Fulfilment = "pickup" | "delivery";
@@ -134,7 +161,9 @@ export function validateOrder(input: OrderInput): OrderInput {
 
 type StorefrontRow = {
   name: string; tagline: string; whatsapp: string; pickup: boolean; delivery: boolean; instructions: string; tax_pct: number | string; rounding_step: number | string;
-  products: Array<{ id: string; name: string; category: string | null; description: string; price: number | string; unit_price: number | string; promo_name: string; available: number }>;
+  delivery_fee?: number | string; free_delivery_from?: number | string;
+  products: Array<{ id: string; name: string; category: string | null; category_id: string | null; description: string; price: number | string; unit_price: number | string; promo_name: string; available: number }>;
+  offers?: Array<{ id: string; name: string; product_id: string | null; category_id: string | null; buy_qty: number; get_qty: number; created_at: string }>;
 };
 
 /** The shop's page, or null when no switched-on store has this address. */
@@ -146,8 +175,9 @@ export async function getStorefront(slug: string): Promise<Storefront | null> {
   const row = data as StorefrontRow;
   return {
     name: row.name, tagline: row.tagline, whatsapp: row.whatsapp, pickup: row.pickup, delivery: row.delivery, instructions: row.instructions,
-    taxPct: Number(row.tax_pct), roundingStep: Number(row.rounding_step),
-    products: row.products.map((product) => ({ id: product.id, name: product.name, category: product.category, description: product.description, price: Number(product.price), unitPrice: Number(product.unit_price), promoName: product.promo_name, available: product.available })),
+    taxPct: Number(row.tax_pct), roundingStep: Number(row.rounding_step), deliveryFee: Number(row.delivery_fee ?? 0), freeDeliveryFrom: Number(row.free_delivery_from ?? 0),
+    products: row.products.map((product) => ({ id: product.id, name: product.name, category: product.category, categoryId: product.category_id ?? null, description: product.description, price: Number(product.price), unitPrice: Number(product.unit_price), promoName: product.promo_name, available: product.available })),
+    offers: (row.offers ?? []).map((offer) => ({ id: offer.id, productId: offer.product_id, categoryId: offer.category_id, name: offer.name, kind: "buy_get" as const, value: 0, buyQty: offer.buy_qty, getQty: offer.get_qty, startsOn: null, endsOn: null, startsAt: null, endsAt: null, weekdays: null, active: true, createdAt: offer.created_at })),
   };
 }
 
@@ -178,6 +208,8 @@ export type PublicOrder = {
   customerName: string;
   fulfilment: Fulfilment;
   itemsTotal: number;
+  /** Fixed when the order was placed. */
+  deliveryFee: number;
   cancelReason: string;
   createdAt: string;
   shopName: string;
@@ -194,9 +226,9 @@ export async function getPublicOrder(orderId: string): Promise<PublicOrder | nul
   const { data, error } = await createClient().rpc("get_online_order", { target_order_id: orderId });
   if (error) throw error;
   if (!data) return null;
-  const row = data as { number: string; status: OnlineOrderStatus; customer_name: string; fulfilment: Fulfilment; items_total: number | string; cancel_reason: string; created_at: string; shop_name: string; slug: string | null; whatsapp: string | null; instructions: string | null; tax_pct: number | string; rounding_step: number | string; items: Array<{ name: string; quantity: number; unit_price: number | string; promo_name: string }> };
+  const row = data as { number: string; status: OnlineOrderStatus; customer_name: string; fulfilment: Fulfilment; items_total: number | string; delivery_fee?: number | string; cancel_reason: string; created_at: string; shop_name: string; slug: string | null; whatsapp: string | null; instructions: string | null; tax_pct: number | string; rounding_step: number | string; items: Array<{ name: string; quantity: number; unit_price: number | string; promo_name: string }> };
   return {
-    number: row.number, status: row.status, customerName: row.customer_name, fulfilment: row.fulfilment, itemsTotal: Number(row.items_total), cancelReason: row.cancel_reason ?? "", createdAt: row.created_at,
+    number: row.number, status: row.status, customerName: row.customer_name, fulfilment: row.fulfilment, itemsTotal: Number(row.items_total), deliveryFee: Number(row.delivery_fee ?? 0), cancelReason: row.cancel_reason ?? "", createdAt: row.created_at,
     shopName: row.shop_name, slug: row.slug ?? "", whatsapp: row.whatsapp ?? "", instructions: row.instructions ?? "", taxPct: Number(row.tax_pct), roundingStep: Number(row.rounding_step),
     items: row.items.map((item) => ({ name: item.name, quantity: item.quantity, unitPrice: Number(item.unit_price), promoName: item.promo_name })),
   };
@@ -204,7 +236,15 @@ export async function getPublicOrder(orderId: string): Promise<PublicOrder | nul
 
 // ---------- For the shop ----------
 
-export type OnlineOrderLine = { productId: string | null; productName: string; quantity: number; unitPrice: number; promoName: string };
+export type OnlineOrderLine = {
+  productId: string | null;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  promoName: string;
+  /** The SKU a website order line came with (see 20261206000100_website_link.sql). */
+  sku?: string;
+};
 
 export type OnlineOrder = {
   id: string;
@@ -217,6 +257,7 @@ export type OnlineOrder = {
   address: string;
   note: string;
   itemsTotal: number;
+  deliveryFee: number;
   customerId: string | null;
   saleId: string | null;
   cancelReason: string;
@@ -225,7 +266,20 @@ export type OnlineOrder = {
   completedAt: string | null;
   cancelledAt: string | null;
   items: OnlineOrderLine[];
+  /** "website": handed over by the shop's own website (/website), already paid there. */
+  source?: "shop" | "website";
+  /** How a website order was paid. */
+  paymentMethod?: PaymentMethod | null;
+  /** A discount the website gave, off the items. Website prices already include any PPN. */
+  discount?: number;
+  /** Why a website order is waiting instead of recorded. Empty once it is recorded. */
+  holdReason?: string;
 };
+
+/** What a website order came to: its prices already include PPN, less its discount, plus delivery. */
+export function websiteOrderTotal(order: Pick<OnlineOrder, "itemsTotal" | "deliveryFee" | "discount">) {
+  return order.itemsTotal - (order.discount ?? 0) + order.deliveryFee;
+}
 
 /** Whether each product is sold online, and its description there. Products not listed are sold online. */
 export type OnlineListing = { productId: string; sellOnline: boolean; description: string };
@@ -240,9 +294,9 @@ export async function getOnlineSettings(): Promise<OnlineStoreSettings | null> {
   if (isAuthDisabled()) return demoGetOnlineSettings();
   const storeId = getStoreId();
   if (!storeId) return null;
-  const { data, error } = await createClient().from("online_store_settings").select("enabled, slug, display_name, tagline, whatsapp, pickup, delivery, instructions").eq("store_id", storeId).maybeSingle();
+  const { data, error } = await createClient().from("online_store_settings").select("enabled, slug, display_name, tagline, whatsapp, pickup, delivery, instructions, delivery_fee, free_delivery_from").eq("store_id", storeId).maybeSingle();
   if (error) throw error;
-  return data ? { enabled: data.enabled, slug: data.slug, displayName: data.display_name, tagline: data.tagline, whatsapp: data.whatsapp, pickup: data.pickup, delivery: data.delivery, instructions: data.instructions } : null;
+  return data ? { enabled: data.enabled, slug: data.slug, displayName: data.display_name, tagline: data.tagline, whatsapp: data.whatsapp, pickup: data.pickup, delivery: data.delivery, instructions: data.instructions, deliveryFee: Number(data.delivery_fee), freeDeliveryFrom: Number(data.free_delivery_from) } : null;
 }
 
 export async function saveOnlineSettings(settings: OnlineStoreSettings) {
@@ -251,7 +305,8 @@ export async function saveOnlineSettings(settings: OnlineStoreSettings) {
   const { error } = await createClient().from("online_store_settings").upsert({
     store_id: requireStore("setting up the online store"),
     enabled: values.enabled, slug: values.slug, display_name: values.displayName, tagline: values.tagline, whatsapp: values.whatsapp,
-    pickup: values.pickup, delivery: values.delivery, instructions: values.instructions, updated_at: new Date().toISOString(),
+    pickup: values.pickup, delivery: values.delivery, instructions: values.instructions, delivery_fee: values.deliveryFee, free_delivery_from: values.freeDeliveryFrom,
+    updated_at: new Date().toISOString(),
   });
   if (error?.code === "23505") throw new Error("Another shop already uses that address. Choose another.");
   if (error) throw error;
@@ -275,9 +330,10 @@ export async function saveOnlineListing(listing: OnlineListing) {
 }
 
 type OrderRow = {
-  id: string; number: string; status: OnlineOrderStatus; customer_name: string; customer_phone: string; fulfilment: Fulfilment; address: string; note: string; items_total: number | string;
+  id: string; number: string; status: OnlineOrderStatus; customer_name: string; customer_phone: string; fulfilment: Fulfilment; address: string; note: string; items_total: number | string; delivery_fee: number | string;
   customer_id: string | null; sale_id: string | null; cancel_reason: string; created_at: string; accepted_at: string | null; completed_at: string | null; cancelled_at: string | null;
-  online_order_items: Array<{ product_id: string | null; product_name: string; quantity: number; unit_price: number | string; promo_name: string }>;
+  source: "shop" | "website"; payment_method: PaymentMethod | null; discount: number | string; hold_reason: string;
+  online_order_items: Array<{ product_id: string | null; product_name: string; quantity: number; unit_price: number | string; promo_name: string; sku: string }>;
 };
 
 /** The newest 200 orders, with their items. */
@@ -287,16 +343,17 @@ export async function getOnlineOrders(): Promise<OnlineOrder[]> {
   if (!storeId) return [];
   const { data, error } = await createClient()
     .from("online_orders")
-    .select("id, number, status, customer_name, customer_phone, fulfilment, address, note, items_total, customer_id, sale_id, cancel_reason, created_at, accepted_at, completed_at, cancelled_at, online_order_items(product_id, product_name, quantity, unit_price, promo_name)")
+    .select("id, number, status, customer_name, customer_phone, fulfilment, address, note, items_total, delivery_fee, customer_id, sale_id, cancel_reason, created_at, accepted_at, completed_at, cancelled_at, source, payment_method, discount, hold_reason, online_order_items(product_id, product_name, quantity, unit_price, promo_name, sku)")
     .eq("store_id", storeId)
     .order("created_at", { ascending: false })
     .limit(200);
   if (error) throw error;
   return (data as OrderRow[]).map((row) => ({
     id: row.id, number: row.number, status: row.status, customerName: row.customer_name, customerPhone: row.customer_phone, fulfilment: row.fulfilment, address: row.address, note: row.note,
-    itemsTotal: Number(row.items_total), customerId: row.customer_id, saleId: row.sale_id, cancelReason: row.cancel_reason, createdAt: row.created_at,
+    itemsTotal: Number(row.items_total), deliveryFee: Number(row.delivery_fee), customerId: row.customer_id, saleId: row.sale_id, cancelReason: row.cancel_reason, createdAt: row.created_at,
     acceptedAt: row.accepted_at, completedAt: row.completed_at, cancelledAt: row.cancelled_at,
-    items: row.online_order_items.map((item) => ({ productId: item.product_id, productName: item.product_name, quantity: item.quantity, unitPrice: Number(item.unit_price), promoName: item.promo_name })),
+    source: row.source, paymentMethod: row.payment_method, discount: Number(row.discount), holdReason: row.hold_reason,
+    items: row.online_order_items.map((item) => ({ productId: item.product_id, productName: item.product_name, quantity: item.quantity, unitPrice: Number(item.unit_price), promoName: item.promo_name, sku: item.sku })),
   }));
 }
 

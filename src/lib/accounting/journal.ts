@@ -9,6 +9,8 @@
 //   Sale             customers owe us (or cash / bank when paid at the till) and sales discounts
 //                    / sales, tax collected, rounding; plus cost of goods sold / stock of perfumes
 //   Later payment    cash or bank / customers owe us
+//   Return           sales returns and tax collected / cash or bank (the refund); goods back on
+//                    the shelf: stock of perfumes / cost of goods sold, at their cost on the sale
 //   Expense          the expense / cash or bank (older expenses without a payment method: cash)
 //   Material bought  stock of materials / cash, or we owe suppliers when its bill is not paid
 //   Production       stock of perfumes / stock of materials, at the materials' cost
@@ -33,6 +35,7 @@ import { text, type Text } from "@/lib/locale";
 import { movementReasonLabels, type MaterialMovement } from "@/lib/materials/repository";
 import { localDateKey } from "@/lib/reports/summary";
 import type { SaleDetail } from "@/lib/sales/history";
+import type { SaleReturn } from "@/lib/sales/returns";
 import type { PaymentMethod } from "@/lib/sales/repository";
 import type { SalePayment } from "@/lib/shifts/repository";
 
@@ -67,9 +70,11 @@ export type AccountingSources = {
   manualEntries: ManualEntry[];
   /** The fixed asset register; depreciation is worked out from it. */
   assets: FixedAsset[];
+  /** Goods taken back from sales, and the money given back. */
+  returns: SaleReturn[];
 };
 
-export type JournalSource = "sale" | "payment" | "expense" | "purchase" | "production" | "material_stock" | "bill" | "bill_payment" | "capital" | "product_stock" | "asset" | "depreciation" | "manual";
+export type JournalSource = "sale" | "payment" | "return" | "expense" | "purchase" | "production" | "material_stock" | "bill" | "bill_payment" | "capital" | "product_stock" | "asset" | "depreciation" | "manual";
 
 export type JournalLine = { account: AccountKey; debit: number; credit: number };
 
@@ -134,8 +139,10 @@ export function buildJournal(sources: AccountingSources, today: string = localDa
     const cost = sale.items.reduce((sum, item) => sum + item.quantity * (item.unitCost ?? 0), 0);
     const discount = sale.discount ?? 0;
     const tax = sale.tax ?? 0;
+    // Online orders: delivery is charged on top of the goods and booked as other income, not sales.
+    const deliveryFee = sale.deliveryFee ?? 0;
     // Rounding is whatever is left between the items and the total.
-    const rounding = round2(sale.total - (itemsTotal - discount + tax));
+    const rounding = round2(sale.total - (itemsTotal - discount + tax + deliveryFee));
     const payments = paymentsBySale.get(sale.id) ?? [];
     const saleTime = new Date(sale.createdAt).getTime();
     const atTill = payments.filter((payment) => Math.abs(new Date(payment.paidAt).getTime() - saleTime) <= AT_THE_TILL_MS);
@@ -159,6 +166,7 @@ export function buildJournal(sources: AccountingSources, today: string = localDa
         cr("sales", itemsTotal),
         cr("tax_payable", tax),
         cr("rounding", rounding),
+        cr("other_income", deliveryFee),
         dr("cogs", cost),
         cr("inventory_goods", cost),
       ],
@@ -170,6 +178,23 @@ export function buildJournal(sources: AccountingSources, today: string = localDa
         [dr(moneyAccount(payment.method), payment.amount), cr("receivables", payment.amount)],
       ));
     }
+  }
+
+  // ---------- Returns: the refund comes off sales and the tax collected ----------
+  for (const saleReturn of sources.returns ?? []) {
+    const cost = saleReturn.restock ? saleReturn.items.reduce((sum, item) => sum + item.quantity * item.unitCost, 0) : 0;
+    const what = saleReturn.items.map((item) => `${item.quantity} ${item.productName}`).join(", ");
+    push(makeEntry(
+      { id: `return:${saleReturn.id}`, date: localDateKey(saleReturn.createdAt), at: saleReturn.createdAt, source: "return", description: text(`Return ${saleReturn.number}: ${what}`, `Retur ${saleReturn.number}: ${what}`), href: `/sales/${saleReturn.saleId}`, manualId: null },
+      [
+        dr("sales_returns", saleReturn.refund - saleReturn.taxBack),
+        dr("tax_payable", saleReturn.taxBack),
+        cr(moneyAccount(saleReturn.refundMethod), saleReturn.refund),
+        // Damaged goods are not restocked: their cost stays in cost of goods sold.
+        dr("inventory_goods", cost),
+        cr("cogs", cost),
+      ],
+    ));
   }
 
   // ---------- Expenses ----------
@@ -225,6 +250,8 @@ export function buildJournal(sources: AccountingSources, today: string = localDa
     if (movement.reason === "production_receipt") continue;
     // Consigned goods moving: ours are still our stock at the partner's, a supplier's are not ours.
     if (movement.reason.startsWith("consignment_")) continue;
+    // Goods back from a return are booked with the return, at their cost on the sale.
+    if (movement.reason === "sale_return") continue;
     const value = movement.quantityDelta * (sources.productCosts[movement.productId] ?? 0);
     if (movement.reason === "stock_take") {
       // A stock count changes many products at once: one entry for the whole count.
@@ -447,6 +474,8 @@ function cashFlowLine(entry: JournalEntry, cashChange: number): Omit<CashFlowRow
     case "sale":
     case "payment":
       return { key: "customers", section: "operating", label: text("Received from customers", "Diterima dari pelanggan") };
+    case "return":
+      return { key: "refunds", section: "operating", label: text("Refunded to customers", "Dikembalikan ke pelanggan") };
     case "expense":
       return { key: "expenses", section: "operating", label: text("Expenses paid", "Biaya dibayar") };
     case "purchase":

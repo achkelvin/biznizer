@@ -15,8 +15,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Biznizer | Point of sale",
-  description: "A resilient business platform for modern teams.",
+  // Each page's header (AppNav) puts the page's own name in front once it loads.
+  title: "Biznizer",
+  description: "Point of sale, stock, accounting and an online store for small businesses.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

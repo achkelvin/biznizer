@@ -91,6 +91,8 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/settings", label: ["Settings", "Pengaturan"], roles: MANAGERS, icon: <Icon><circle cx="12" cy="12" r="3" /><path d="M12 2.5v3M12 18.5v3M4.2 6.2l2.1 2.1M17.7 15.7l2.1 2.1M2.5 12h3M18.5 12h3M4.2 17.8l2.1-2.1M17.7 8.3l2.1-2.1" /></Icon> },
       { href: "/team", label: ["Team", "Tim"], roles: ["owner"], icon: <Icon><circle cx="9" cy="8" r="3.2" /><path d="M3 20a6 6 0 0 1 12 0M16 5.2a3.2 3.2 0 0 1 0 5.6M18 14.500a6 6 0 0 1 3 5.500" /></Icon> },
+      { href: "/connections", label: ["Connections", "Koneksi"], roles: ["owner"], icon: <Icon><path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0V8zM12 17v4" /></Icon> },
+      { href: "/website", label: ["Website", "Situs web"], roles: ["owner"], icon: <Icon><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></Icon> },
     ],
   },
 ];
@@ -119,10 +121,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     let active = true;
     const load = async () => {
       try {
-        const { data } = await createClient().auth.getUser();
-        const currentRole = data.user ? await getCurrentUserRole() : null;
+        // The session kept in the browser: the proxy has already checked the login for this page.
+        const { data } = await createClient().auth.getSession();
+        const currentRole = data.session ? await getCurrentUserRole() : null;
         if (!active) return;
-        setSignedIn(Boolean(data.user));
+        setSignedIn(Boolean(data.session));
         setRole(currentRole);
       } catch {
         // Missing Supabase config or no network: keep the signed-out menu.
@@ -132,7 +135,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     void load();
     let unsubscribe = () => {};
     try {
-      const { data } = createClient().auth.onAuthStateChange(() => void load());
+      // Deferred: calling Supabase auth inside this callback can wait on itself (see the Supabase docs).
+      const { data } = createClient().auth.onAuthStateChange(() => { window.setTimeout(() => void load(), 0); });
       unsubscribe = () => data.subscription.unsubscribe();
     } catch {
       // Same as above.

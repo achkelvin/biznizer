@@ -9,7 +9,9 @@ import { FormEvent, use, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import { LanguageSwitch } from "@/components/locale-controls";
 import { text, useLocale, type Text } from "@/lib/locale";
-import { getStorefront, onlineTotals, placeOnlineOrder, rupiah, type Fulfilment, type Storefront, type StorefrontProduct } from "@/lib/online-store/repository";
+import { deliveryFeeFor, getStorefront, onlineTotals, placeOnlineOrder, rupiah, type Fulfilment, type Storefront, type StorefrontProduct } from "@/lib/online-store/repository";
+import { buyGetOffer, freeUnits, type ProductPromo } from "@/lib/promos/repository";
+import { shopClock } from "@/lib/settings/repository";
 import { whatsappLink } from "@/lib/whatsapp";
 
 type Basket = Record<string, number>;
@@ -101,8 +103,20 @@ export default function ShopPage({ params }: { params: Promise<{ slug: string }>
   const shown = products.filter((product) => (!category || product.category === category) && (!search.trim() || `${product.name} ${product.description} ${product.category ?? ""}`.toLowerCase().includes(search.trim().toLowerCase())));
   const lines = products.filter((product) => basket[product.id]).map((product) => ({ product, quantity: basket[product.id] }));
   const itemCount = lines.reduce((sum, line) => sum + line.quantity, 0);
-  const itemsTotal = lines.reduce((sum, line) => sum + line.quantity * line.product.unitPrice, 0);
-  const totals = store ? onlineTotals(itemsTotal, store.taxPct, store.roundingStep) : { tax: 0, rounding: 0, total: 0 };
+  // "Buy X get Y" offers: the same sums the shop's database does when the order is placed.
+  // The shop sends only the offers running now, so the visitor's clock does not decide anything.
+  const now = shopClock();
+  const offers = useMemo(() => store?.offers ?? [], [store]);
+  const offerName = (promo: ProductPromo) => promo.name || t(`Buy ${promo.buyQty} get ${promo.getQty}`, `Beli ${promo.buyQty} gratis ${promo.getQty}`);
+  const free = freeUnits(lines.map(({ product, quantity }) => ({ key: product.id, productId: product.id, categoryId: product.categoryId, unitPrice: product.unitPrice, normalPrice: product.price, quantity })), offers, now);
+  const freeCount = (productId: string) => free.get(productId)?.free ?? 0;
+  const itemsTotal = lines.reduce((sum, line) => sum + (line.quantity - freeCount(line.product.id)) * line.product.unitPrice, 0);
+  // The delivery fee goes on top of the goods, after tax, as the shop's database adds it.
+  const chargesDelivery = Boolean(store && form.fulfilment === "delivery" && store.deliveryFee > 0);
+  const fee = store ? deliveryFeeFor(itemsTotal, form.fulfilment, store) : 0;
+  const totals = store ? onlineTotals(itemsTotal, store.taxPct, store.roundingStep, fee) : { tax: 0, rounding: 0, deliveryFee: 0, total: 0 };
+  // How much more the goods need for free delivery; 0 when there is no such offer or it is reached.
+  const toFreeDelivery = store && form.fulfilment === "delivery" && store.deliveryFee > 0 && store.freeDeliveryFrom > 0 ? Math.max(store.freeDeliveryFrom - itemsTotal, 0) : 0;
 
   async function handleOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -190,9 +204,13 @@ export default function ShopPage({ params }: { params: Promise<{ slug: string }>
               {shown.map((product) => {
                 const quantity = basket[product.id] ?? 0;
                 const onSale = product.unitPrice < product.price;
+                const offer = onSale ? null : buyGetOffer(offers, product, now);
                 return (
                   <article className="surface flex flex-col p-4" key={product.id}>
-                    {product.category ? <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-subtle">{product.category}</p> : null}
+                    <div className="flex items-start justify-between gap-2">
+                      {product.category ? <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-subtle">{product.category}</p> : <span />}
+                      {offer ? <span className="shrink-0 rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-semibold text-success">{offerName(offer)}</span> : null}
+                    </div>
                     <h2 className="mt-1 text-lg font-semibold text-ink">{product.name}</h2>
                     {product.description ? <p className="mt-1 whitespace-pre-line text-sm leading-6 text-muted">{product.description}</p> : null}
                     <div className="mt-auto pt-4">
@@ -225,18 +243,22 @@ export default function ShopPage({ params }: { params: Promise<{ slug: string }>
             <h2 className="text-xl font-semibold text-ink">{t("Your basket", "Keranjang Anda")}</h2>
             {lines.length === 0 ? <p className="mt-3 text-sm text-muted">{t("Add something to start an order.", "Tambahkan produk untuk mulai memesan.")}</p> : (
               <ul className="mt-3 divide-y divide-ink/10 text-sm">
-                {lines.map(({ product, quantity }) => (
+                {lines.map(({ product, quantity }) => {
+                  const given = free.get(product.id);
+                  return (
                   <li className="flex items-center justify-between gap-3 py-2.5" key={product.id}>
                     <span className="min-w-0">
                       <span className="block truncate font-semibold text-ink">{product.name}</span>
                       <span className="text-xs text-muted">{quantity} × {rupiah(product.unitPrice)}</span>
+                      {given ? <span className="block text-xs font-semibold text-success">{t(`${given.free} free`, `${given.free} gratis`)} · {offerName(given.promo)}</span> : null}
                     </span>
                     <span className="flex shrink-0 items-center gap-2">
-                      <span className="font-semibold">{rupiah(quantity * product.unitPrice)}</span>
+                      <span className="font-semibold">{rupiah((quantity - (given?.free ?? 0)) * product.unitPrice)}</span>
                       <button aria-label={t(`Remove ${product.name}`, `Hapus ${product.name}`)} className="rounded-lg px-2 py-1 text-xs font-semibold text-brand-strong hover:bg-danger-soft" onClick={() => changeBasket(product, 0)} type="button">×</button>
                     </span>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             )}
 
@@ -246,8 +268,10 @@ export default function ShopPage({ params }: { params: Promise<{ slug: string }>
                   <div className="flex justify-between"><dt className="text-muted">{t(`Items (${itemCount})`, `Barang (${itemCount})`)}</dt><dd>{rupiah(itemsTotal)}</dd></div>
                   {totals.tax ? <div className="flex justify-between"><dt className="text-muted">{t(`Tax ${store.taxPct}%`, `Pajak ${store.taxPct}%`)}</dt><dd>{rupiah(totals.tax)}</dd></div> : null}
                   {totals.rounding ? <div className="flex justify-between"><dt className="text-muted">{t("Rounding", "Pembulatan")}</dt><dd>{rupiah(totals.rounding)}</dd></div> : null}
+                  {chargesDelivery ? <div className="flex justify-between"><dt className="text-muted">{t("Delivery", "Ongkir")}</dt><dd className={fee ? "" : "font-semibold text-success"}>{fee ? rupiah(fee) : t("Free", "Gratis")}</dd></div> : null}
                   <div className="flex justify-between text-base font-semibold"><dt>{t("Total", "Total")}</dt><dd>{rupiah(totals.total)}</dd></div>
                 </dl>
+                {toFreeDelivery > 0 ? <p className="mt-2 rounded-xl bg-success-soft px-3 py-2 text-xs font-semibold text-success">{t(`Add ${rupiah(toFreeDelivery)} more for free delivery`, `Tambah ${rupiah(toFreeDelivery)} lagi untuk gratis ongkir`)}</p> : null}
 
                 <div className="mt-5 space-y-3">
                   {store.pickup && store.delivery ? (
@@ -263,7 +287,7 @@ export default function ShopPage({ params }: { params: Promise<{ slug: string }>
                 </div>
 
                 {store.instructions ? <p className="mt-4 whitespace-pre-line rounded-xl bg-brand-soft/60 px-3 py-2 text-xs leading-5 text-ink">{store.instructions}</p> : null}
-                <p className="mt-3 text-xs leading-5 text-muted">{form.fulfilment === "delivery" ? t("The shop confirms your order and the delivery cost on WhatsApp.", "Toko akan mengonfirmasi pesanan dan ongkos kirim lewat WhatsApp.") : t("The shop confirms your order on WhatsApp.", "Toko akan mengonfirmasi pesanan lewat WhatsApp.")}</p>
+                <p className="mt-3 text-xs leading-5 text-muted">{form.fulfilment === "delivery" && !chargesDelivery ? t("The shop confirms your order and the delivery cost on WhatsApp.", "Toko akan mengonfirmasi pesanan dan ongkos kirim lewat WhatsApp.") : t("The shop confirms your order on WhatsApp.", "Toko akan mengonfirmasi pesanan lewat WhatsApp.")}</p>
                 {problem ? <p aria-live="assertive" className="mt-3 rounded-xl bg-danger-soft px-3 py-2 text-sm font-semibold text-brand-strong">{tx(problem)}</p> : null}
                 <button className="primary-btn mt-4 w-full py-3.5" disabled={sending} type="submit">{sending ? t("Sending...", "Mengirim...") : t(`Place order · ${rupiah(totals.total)}`, `Pesan · ${rupiah(totals.total)}`)}</button>
               </>

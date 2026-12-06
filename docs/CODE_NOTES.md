@@ -142,25 +142,25 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `tiers/page.tsx` | `/tiers` | Customer tiers: name, discount %, price list, spend to reach, on/off, and how many customers are in each. Add, edit, delete |
 | `price-lists/page.tsx` | `/price-lists` | Price lists (for example Reseller): add, rename, delete, and a table of every product with its cost, normal price, price on the list and margin. **Fill in every product** sets them all to the normal price minus a %, rounded to Rp 1.000 |
 | `vouchers/page.tsx` | `/vouchers` | Voucher codes: a % or fixed discount, a minimum order and an optional last day. Add, edit, delete, switch off |
-| `promos/page.tsx` | `/promos` | Managers and owners. Product promos (a % or an amount off one product, between two optional days, switched on or off) and the stamp card settings |
+| `promos/page.tsx` | `/promos` | Managers and owners. Promos on one product or a whole category: a % or an amount off, or buy X get Y free, between two optional days, switched on or off. Also the stamp card settings |
 | `partners/page.tsx` | `/partners` | Managers and owners. Partners (rekanan) who bring sales and earn a commission: sales, money brought in and commission for a period, what is still owed, paying them (a Partner commissions expense) and taking a payment back |
 | `locations/page.tsx` | `/locations` | Managers and owners. Branches (shops with their own till) and warehouses (stock only): add, edit, switch off, delete. Units and value at cost at each place, and a table of every product's stock at each place |
 | `transfers/page.tsx` | `/transfers` | Managers and owners. Move stock between the main shop, branches and warehouses, and take a transfer back |
 | `consignment/page.tsx` | `/consignment` | Managers and owners. Goods left with a partner shop to sell (stock out; record what sold as a sale to them, and what came back) and a supplier's goods left with us (stock in; record what sold as a bill to them, and what goes back) |
-| `shifts/page.tsx` | `/shifts` | Open a shift with the cash in the drawer, record cash in or out, close it by counting. Shows a recap (sales, money by payment method, discounts, tax, unpaid) and past shifts with any cash missing or extra |
+| `shifts/page.tsx` | `/shifts` | Open a shift with the cash in the drawer, record cash in or out, close it by counting. Shows a recap (sales, money by payment method, discounts, tax, unpaid, cash refunds with a link to each sale) and past shifts with any cash missing or extra |
 | `debts/page.tsx` | `/debts` | Two tabs: customers who still owe for "pay later" sales, and supplier bills not paid yet. Record payments against either, and add supplier bills |
 | `assets/page.tsx` | `/assets` | Owner only. The fixed asset register: add (cost, value at the end, useful life with the Indonesian tax groups as presets, straight line or declining balance, paid from cash, bank, the owner or opening balances), edit, sell or write off (with the gain or loss), take a sale back, delete, and a year-by-year depreciation schedule |
 | `capital/page.tsx` | `/capital` | Owner only: the owner's own money put in or taken out, with the balance |
-| `settings/page.tsx` | `/settings` | Tax (PPN) added to each sale, rounding of totals, the receipt footer, and for invoices: the business details printed at the top, the default payment details and the default days to pay |
+| `settings/page.tsx` | `/settings` | Tax (PPN) added to each sale, rounding of totals, the receipt footer, the shop's time zone (for promo hours), and for invoices: the business details printed at the top, the default payment details and the default days to pay |
 | `bundles/page.tsx` | `/bundles` | Bundles: a name, a price and the products inside. Shows how much the customer saves; Hide keeps a bundle but takes it off the POS |
 | `catalog/page.tsx` | `/catalog` | Product list with Edit and Delete on each row, one form that both adds and edits (price and cost / HPP), and a Categories card (add, rename, delete). Managers see each product's HPP and margin |
 | `inventory/page.tsx` | `/inventory` | Stock levels, low-stock warning, stock adjustments and their history |
 | `stock-count/page.tsx` | `/stock-count` | Stock counts (stock opname): past and open counts with what was missing or extra, and a form to start a new one for products, materials or both |
 | `stock-count/[countId]/page.tsx` | `/stock-count/<id>` | One count sheet: type what is on each shelf (or **Same** when it matches), see the difference and its value at cost, save as you go, then **Finish count** to set the stock. Filters for items not counted yet and items that differ |
-| `sales/page.tsx` | `/sales` | Sales list with totals for today or the last 50 |
-| `sales/[saleId]/page.tsx` | `/sales/<id>` | One receipt, with member discount, points used and points earned. **Print receipt** prints just the receipt; the WhatsApp button opens WhatsApp with the receipt as a message, addressed to the customer's number when there is one. `[saleId]` in the folder name means "any value here", read with `use(params)` |
+| `sales/page.tsx` | `/sales` | Sales list with totals for today or the last 50. A sale with a return says so, with the money given back |
+| `sales/[saleId]/page.tsx` | `/sales/<id>` | One receipt, with member discount, points used and points earned. **Print receipt** prints just the receipt; the WhatsApp button opens WhatsApp with the receipt as a message, addressed to the customer's number when there is one. Owners and managers can **Return items** here (section 21); the receipt lists each return. `[saleId]` in the folder name means "any value here", read with `use(params)` |
 | `orders/page.tsx` | `/orders` | Everyone on the team. Orders from the online store: waiting, confirmed, done and turned down. Confirm as paid (choose how) or pay later, turn down with a reason the customer sees, mark picked up or delivered, WhatsApp the customer with a ready-made message, open the sale. Looks again every 30 seconds |
-| `online-store/page.tsx` | `/online-store` | Managers and owners. Switch the online store on or off; its address, name, tagline, WhatsApp number, pickup and/or delivery, and checkout instructions; the link to open, copy or share; which products are on it and their description there |
+| `online-store/page.tsx` | `/online-store` | Managers and owners. Switch the online store on or off; its address, name, tagline, WhatsApp number, pickup and/or delivery (with a delivery fee and an amount from which delivery is free), and checkout instructions; the link to open, copy or share; which products are on it and their description there |
 | `shop/[slug]/page.tsx` | `/shop/<address>` | Public: no login and no sidebar. The page customers order from (section 20) |
 | `shop/[slug]/order/[orderId]/page.tsx` | `/shop/<address>/order/<id>` | Public. One order's progress for the customer, with a WhatsApp button to the shop. Looks again every 20 seconds |
 | `invoices/page.tsx` | `/invoices` | Invoices and quotes: what is still to collect, what is overdue, open quotes, and the list with filters and search |
@@ -180,6 +180,9 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `materials/page.tsx` | `/materials` | Raw materials with stock, average cost and value. Three forms: record a purchase, adjust (stock take or spill), add or edit a material. Shows the movement log |
 | `suppliers/page.tsx` | `/suppliers` | Suppliers with what you have spent with each and when you last bought. Add, edit, delete |
 | `team/page.tsx` | `/team` | Owners add users, change their role, and remove them |
+| `connections/page.tsx` | `/connections` | Owner only. Make and revoke keys that let an AI assistant (Claude, or any MCP app) read the shop, with the setup steps for Claude Code and Claude Desktop (section 22) |
+| `website/page.tsx` | `/website` | Owner only. Make and revoke the keys the shop's own website uses to check stock and hand over paid orders, with the settings to paste into the website (section 24) |
+| `api/mcp/route.ts` | `/api/mcp` | Not a page: the MCP server the assistant connects to, with a key instead of a login (section 22) |
 
 **Colour tokens.** Colours are named tokens defined at the top of `globals.css` (`text-ink`, `text-muted`, `text-subtle`, `text-brand-strong`, `bg-brand-soft`, `border-ink/10` ...), not raw hex. The full list, what each is for, and the accessibility rules are in `design-system/biznizer/MASTER.md`.
 
@@ -221,8 +224,8 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | --- | --- |
 | `supabase/client.ts` | `createClient()` for code running in the browser |
 | `supabase/server.ts` | `createClient()` for code running on the server (reads login cookies). Not used by any page yet |
-| `supabase/auth.ts` | `getCurrentUserRole()`, `getTeamMembers()`, `setTeamMemberRole()` (adds a member or changes their role), `removeTeamMember()` |
-| `supabase/proxy.ts` | `updateSession()`: runs on the server before a page loads. Sends signed-out visitors to `/login` and blocks pages your role cannot use (`roleCanAccess`, sending them to `/pos?access=restricted`). The public online shop (`isPublicPath`: `/shop` and below) is let through without a login |
+| `supabase/auth.ts` | `getCurrentUserRole()` (from the browser's session, remembered for a minute per person and store so moving between pages does not ask again; `forgetCurrentRole()` clears it), `getTeamMembers()`, `setTeamMemberRole()` (adds a member or changes their role), `removeTeamMember()` |
+| `supabase/proxy.ts` | `updateSession()`: runs on the server before a page loads. Sends signed-out visitors to `/login` and blocks pages your role cannot use (`roleCanAccess`, sending them to `/pos?access=restricted`). The public online shop (`isPublicPath`: `/shop` and below), the MCP endpoint `/api/mcp` (which checks its own key) and `/.well-known/` (where MCP clients look for a sign-in) are let through without a login. The login is checked with `getClaims()`, which checks the token itself when Supabase signs tokens with asymmetric keys (switch them on under Project Settings → JWT keys to save a call to the Auth server on every page). Your role is only looked up for pages some roles cannot open |
 | `src/proxy.ts` | Tells Next.js to run `updateSession` and for which URLs (`matcher`): every page, leaving out only Next's own build files (`/_next/static`, `/_next/image`) and the favicon. A file added to `public/` also goes through it, so a signed-out visitor is sent to `/login` instead of getting it; add its name to the matcher's list if the login page or the shop needs it. In this Next.js version the file is called `proxy`; older versions called it `middleware` |
 
 **Features** — each has a repository (the functions pages call):
@@ -237,21 +240,24 @@ Each folder is a URL. `src/app/pos/page.tsx` is the page at `/pos`.
 | `locations/repository.ts` | `getLocations`, `createLocation`, `updateLocation`, `deleteLocation`, `getLocationStock`, `stockAt`, `getDeviceLocationId`, `setDeviceLocationId`, `usableDeviceLocation`, `getTransfers`, `transferStock`, `undoTransfer` | Branches and warehouses, the stock at each place (the main shop has the total minus everything elsewhere), the shop this device's till is at, and transfers |
 | `partners/repository.ts` | `getPartners`, `createPartner`, `updatePartner`, `deletePartner`, `getPartnerSales`, `getPartnerPayouts`, `payPartner`, `undoPartnerPayout`, `commissionFor`, `partnerStats`, `partnerOwed` | Partners, the commission rule (same as `record_sale()`), and what each has earned and been paid |
 | `consignment/repository.ts` | `getConsignments`, `createConsignment`, `sellConsignment`, `recordSupplierSold`, `returnConsignment`, `deleteConsignment`, `consignmentSalePayload`, `lineLeft`, `consignmentTotals`, `lineQuantities` | Consignment both ways. A partner paying for consigned goods is a sale through `recordSale` with `consignmentId` |
-| `promos/repository.ts` | `getPromos`, `createPromo`, `updatePromo`, `deletePromo`, `promoStatus`, `promoPrice`, `bestPromo`, `getStampSettings`, `saveStampSettings`, `stampsEarned`, `fullCards` | Product promos and the stamp card, and the rules for a promo price and the stamps a sale earns |
+| `promos/repository.ts` | `getPromos`, `createPromo`, `updatePromo`, `deletePromo`, `promoStatus`, `promoCovers`, `promoPrice`, `bestPromo`, `buyGetOffer`, `freeUnits`, `splitFree`, `getStampSettings`, `saveStampSettings`, `stampsEarned`, `fullCards` | Promos and the stamp card, and the rules for a promo price, the free items of a buy X get Y offer, and the stamps a sale earns |
 | `tiers/repository.ts` | `getTiers`, `createTier`, `updateTier`, `deleteTier`, `tierOf`, `memberDiscountPct`, `customerPriceLevelId`, `tierToReach` | Customer tiers, and the rules for which discount and price list a customer gets and which tier they have spent enough for |
 | `price-lists/repository.ts` | `getPriceLevels`, `createPriceLevel`, `renamePriceLevel`, `deletePriceLevel`, `saveLevelPrices`, `levelPrice` | Price lists and the price of each product on them |
-| `settings/repository.ts` | `getStoreSettings`, `saveStoreSettings`, `getVouchers`, `createVoucher`, `updateVoucher`, `deleteVoucher`, `voucherProblem`, `findVoucher` | Store settings (checkout and invoices) and vouchers |
+| `settings/repository.ts` | `getStoreSettings`, `saveStoreSettings`, `shopClock`, `TIME_ZONES`, `getVouchers`, `createVoucher`, `updateVoucher`, `deleteVoucher`, `voucherProblem`, `findVoucher` | Store settings (checkout and invoices) and vouchers |
 | `invoices/repository.ts` | `getInvoices`, `getInvoice`, `saveInvoice`, `issueInvoice`, `setQuoteStatus`, `deleteInvoice`, `documentTotals`, `paymentState`, `invoiceFromQuote` | Invoices and quotes, and the maths for their totals and payment status |
 | `stock-counts/repository.ts` | `getStockCounts`, `getStockCount`, `startStockCount`, `saveStockCount`, `completeStockCount`, `deleteStockCount`, `lineDifference`, `countSummary` | Stock counts, and the maths for differences and their value at cost |
 | `whatsapp.ts` | `whatsappNumber`, `whatsappLink` | Links that open WhatsApp with a receipt, invoice or quote typed in |
-| `shifts/repository.ts` | `getOpenShift`, `getShifts`, `getShiftDetail`, `openShift`, `addCashMove`, `closeShift`, `summarizeShift` | Cash shifts and the maths for a shift's recap |
+| `shifts/repository.ts` | `getOpenShift`, `getShifts`, `getShiftDetail`, `openShift`, `addCashMove`, `closeShift`, `summarizeShift` | Cash shifts and the maths for a shift's recap, including cash refunds paid from the drawer |
 | `debts/repository.ts` | `getReceivables`, `getSalePayments`, `recordSalePayment`, `getPayables`, `createPayable`, `deletePayable`, `payPayable` | Money owed both ways, and payments against it |
 | `assets/repository.ts` | `getAssets`, `createAsset`, `updateAsset`, `deleteAsset`, `setAssetDisposal`, `depreciationSchedule`, `accumulatedAt`, `depreciationIn`, `disposalResult`, `assetStatus`, `yearlySchedule`, `LIFE_PRESETS` | Fixed assets and the depreciation maths the books use |
 | `online-store/repository.ts` | `getOnlineSettings`, `saveOnlineSettings`, `getOnlineListings`, `saveOnlineListing`, `getStorefront`, `placeOnlineOrder`, `getPublicOrder`, `getOnlineOrders`, `acceptOnlineOrder`, `setOnlineOrderStatus`, `onlineTotals`, `normalizePhone`, `slugify` | The online store: its settings, the public shop and order pages, and the orders coming in |
+| `mcp/tools.ts` | `MCP_TOOLS` (the tools, their descriptions and argument schemas sent to the assistant), `TOOL_ARGS` (zod checks), `serverInstructions`, `demoToolResult` (sample answers in demo mode) |
+| `mcp/keys.ts` | `getMcpKeys`, `createMcpKey` (makes the key in the browser; saves only its hash and last 4 characters), `revokeMcpKey` |
 | `capital/repository.ts` | `getCapitalMoves`, `createCapitalMove`, `deleteCapitalMove`, `capitalBalance` | The owner's own money in and out |
 | `bundles/repository.ts` | `getBundles`, `createBundle`, `updateBundle`, `deleteBundle`, `regularPrice`, `bundleLines` | Bundles, and the maths that splits a bundle's price across its products |
 | `sales/history.ts` | `getRecentSales`, `getSaleDetail`, `getSalesInRange` | Read the latest 50 sales, one receipt, or every sale (with its items) between two dates |
-| `reports/summary.ts` | `buildSalesReport`, `buildProfitAndLoss`, `localDateKey`, `startOfLocalDay`, `addDays` | Pure maths: adds loaded sales up into totals, per day, per product and per payment method, with cost of goods and profit; `buildProfitAndLoss` then takes off expenses. No database |
+| `sales/returns.ts` | `getSaleReturns`, `getRefundTotals`, `getReturnsInRange`, `returnSale`, `returnableItems`, `refundLeft`, `suggestedRefund`, `taxInRefund` | Returns and refunds (section 21): what can still come back from a sale, the suggested refund and the tax inside it, and saving a return |
+| `reports/summary.ts` | `buildSalesReport`, `buildProfitAndLoss`, `localDateKey`, `startOfLocalDay`, `addDays` | Pure maths: adds loaded sales up into totals, per day, per product and per payment method, with cost of goods and profit, less returns made in the period; `buildProfitAndLoss` then takes off expenses. No database |
 | `expenses/repository.ts` | `getExpensesInRange`, `createExpense`, `updateExpense`, `deleteExpense`, `expenseCategoryLabels` | Operating expenses, by date range |
 | `materials/repository.ts` | `getMaterials`, `createMaterial`, `updateMaterial`, `deleteMaterial`, `getSuppliers`, `createSupplier`, `updateSupplier`, `deleteSupplier`, `getMaterialMovements`, `recordMaterialMovement` | Raw materials, suppliers and the material stock log. Stock only changes through `recordMaterialMovement`, so every change is logged |
 | `reports/csv.ts` | `toCsv`, `downloadCsv` | Turns table rows into a `.csv` file the browser downloads |
@@ -291,11 +297,17 @@ Migrations are SQL files that run in date order to build the database.
 | `20261128000200_locations_and_transfers.sql` | Tables `locations` (members read, managers add and change), `location_stock`, `stock_transfers` and `stock_transfer_lines` (written only by functions). Sales, shifts, inventory movements and stock counts gain `location_id` (null is the main shop); one open shift per shop. Deferred check `check_main_stock()` on `inventory` and `location_stock` keeps the main shop's share at zero or more. `record_sale()` replaced again (version 7) with `target_location_id`; `record_sale_payment()`, `open_shift()`, `add_shift_cash_move()`, `close_shift()`, `adjust_inventory()` and `start_stock_count()` take a location (default null); `complete_stock_count()` counts one place. New functions `main_stock()`, `require_branch()`, `location_label()`, `transfer_stock()`, `undo_stock_transfer()`, `delete_location()` |
 | `20261128000300_fixed_assets.sql` | Table `fixed_assets` (owner only): the asset register. No functions: the journal works out the purchase, monthly depreciation and sale from it |
 | `20261128000400_online_store.sql` | Tables `online_store_settings` (members read, managers change; the address is unique across all shops), `online_orders` and `online_order_items` (members read; written only by functions). Products gain `sell_online` and `online_description`. Functions `normalize_phone()` and `online_price()` (the best running promo); for visitors without a login `get_storefront()`, `place_online_order()` and `get_online_order()` (granted to `anon`); for the shop `accept_online_order()` (records the sale through `record_sale()`) and `set_online_order_status()` |
+| `20261205000100_promo_rules.sql` | Promos can target a category instead of a product (`product_promos.category_id`; exactly one of the two is set) and have a new kind, `buy_get`, with `buy_qty` and `get_qty` (1 to 20). `online_price()` covers category promos; `get_storefront()` also returns each product's category and the running offers; `place_online_order()` gives the free items as extra lines at price 0, named after the offer |
+| `20261205000200_delivery_fee.sql` | `online_store_settings` gains `delivery_fee` and `free_delivery_from`; `online_orders` and `sales` gain `delivery_fee`. `get_storefront()` and `get_online_order()` return them, `place_online_order()` fixes the fee on the order, and `accept_online_order()` adds it to the sale's total and payment after `record_sale()` |
+| `20261205000300_sale_returns.sql` | Tables `sale_returns` (RET-0001 ...) and `sale_return_items` (members read; written only by the function). New function `return_sale()` (section 21). `close_shift()` replaced to take cash refunds out of the cash expected; `save_journal_entry()` accepts the new `sales_returns` account |
+| `20261205000400_promo_hours.sql` | Happy hours: `product_promos` gains `starts_at`, `ends_at` and `weekdays`; `store_settings` gains `time_zone` (Jakarta, Makassar or Jayapura). New functions `store_local_now()`, `promo_runs_at()` and `promo_running()`; `online_price()`, `get_storefront()` and `place_online_order()` replaced to use them instead of the database's own date (section 16) |
+| `20261205000500_mcp_access.sql` | Connecting an AI assistant: table `mcp_keys` (only each key's SHA-256 hash; owners can list keys but nobody can read the hash), `create_mcp_key()` and `revoke_mcp_key()` (owner only, 10 in use at most), and `mcp_query()`, the one entry point for `/api/mcp`, open to visitors: it checks the key and runs one of seven read-only tools (`mcp_shop_overview()` and the others, which only it may call) (section 22) |
+| `20261206000100_website_link.sql` | Linking the shop's own website: table `website_keys` (hash only, owners list them), `create_website_key()` and `revoke_website_key()` (owner only, 3 in use at most), and `website_call()`, the website's one entry point, open to visitors: it checks the key and runs `whoami`, `stock`, `place_order` or `order_status`. `online_orders` gains `source`, `external_ref`, `payment_method`, `discount` and `hold_reason`; `online_order_items` gains `sku`. `accept_online_order()` replaced to record a waiting website order the website's way (section 24) |
 | `20261126000200_materials_and_purchasing.sql` | Tables `suppliers`, `materials`, `material_movements`; `record_material_movement()` (changes stock, updates average cost on purchases) and `complete_production_batch()` (uses materials and adds finished stock in one step) |
 
 **Row level security (RLS)** means the database itself checks who is asking. Even if someone bypassed the app, they could not read another shop's data. It is also why the real database returns nothing unless you are signed in.
 
-**Testing the migrations** (`npm run test:migrations`, needs Docker Desktop running). `scripts/migration-tests/run.mjs` starts a throwaway Postgres 17 in Docker (nothing is published outside the machine, and it is removed at the end), adds a small stand-in for what Supabase already provides (`supabase-stand-in.sql`: the `auth` schema, `auth.uid()`, the `anon` / `authenticated` roles and Supabase's default grants), then applies every migration in order, each in its own transaction. Next it checks every `.rpc("...")` call in `src` against the functions in that database: the argument names must match and each function must have exactly one version, because PostgREST finds functions by name. Last, `behaviour-tests.sql` uses the functions as a signed-in owner, manager, staff member and outsider, and as a visitor without a login, so row level security applies, and checks the results (stock, points, stamps, commission, consignment, transfers, shifts, counts, invoices, payroll, production, fixed assets, online orders). Postgres only checks a function's inside when it runs, so a migration that applies can still be broken; this is what catches that (it found an ambiguous `price` variable in `create_consignment()`). Run it before applying new migrations to Supabase, and add checks for new functions at the end of `behaviour-tests.sql`: the steps build on each other, so numbers carry over. `-- --keep` leaves the database up to look around in. It does not cover Supabase's real login service or the API layer itself.
+**Testing the migrations** (`npm run test:migrations`, needs Docker Desktop running). `scripts/migration-tests/run.mjs` starts a throwaway Postgres 17 in Docker (nothing is published outside the machine, and it is removed at the end), adds a small stand-in for what Supabase already provides (`supabase-stand-in.sql`: the `auth` schema, `auth.uid()`, the `anon` / `authenticated` roles and Supabase's default grants), then applies every migration in order, each in its own transaction. Next it checks every `.rpc("...")` call in `src` against the functions in that database: the argument names must match and each function must have exactly one version, because PostgREST finds functions by name. Last, `behaviour-tests.sql` uses the functions as a signed-in owner, manager, staff member and outsider, and as a visitor without a login, so row level security applies, and checks the results (stock, points, stamps, commission, consignment, transfers, shifts, counts, invoices, payroll, production, fixed assets, online orders, returns, promo hours, MCP keys, website keys and website orders). Postgres only checks a function's inside when it runs, so a migration that applies can still be broken; this is what catches that (it found an ambiguous `price` variable in `create_consignment()`). Run it before applying new migrations to Supabase, and add checks for new functions at the end of `behaviour-tests.sql`: the steps build on each other, so numbers carry over. `-- --keep` leaves the database up to look around in. It does not cover Supabase's real login service or the API layer itself.
 
 ## 7. Following one action end to end: recording a sale
 
@@ -338,10 +350,11 @@ CRUD means Create, Read, Update, Delete: the four things you can do to a record.
 | Location (branch or warehouse) | yes | yes | name, type, address, on/off | only with no stock and no history (switch it off instead) | `/locations` |
 | Stock transfer | yes | yes | no (undo and move again) | undo, while the goods are still where they went | `/transfers` |
 | Fixed asset | yes | yes | everything (past depreciation is worked out again) | yes, with all its entries in the books | `/assets` |
+| Sale return | yes | yes | no | no (it is a record, like the sale) | `/sales/<id>` |
 
 Some things are left out on purpose:
 
-- **Sales and stock movements cannot be edited or deleted.** They are the shop's records. If a sale was wrong, the fix is a new entry (a stock adjustment), not rewriting history.
+- **Sales and stock movements cannot be edited or deleted.** They are the shop's records. If a sale was wrong, the fix is a new entry (a return, or a stock adjustment), not rewriting history.
 - **Stock is not edited on the product form.** It changes only through a sale or an adjustment, so there is always a logged reason.
 - **Deleting a product archives it in Supabase** (`active = false`) instead of removing the row, because old receipts still point at it. It disappears from the catalog and POS. One side effect: its SKU stays taken, so a new product cannot reuse that SKU.
 - **Deleting a category keeps its products.** They become "Uncategorized".
@@ -408,7 +421,7 @@ Sales made before costs were tracked have no cost, so the report warns that prof
 
 **Loyalty points.** Set on the Customers page: how much spend earns one point, and what one point is worth. With Rp 10,000 per point and Rp 100 per point, customers get 1% back. At the POS, a chosen customer's balance is shown and the cashier can spend some or all of it; the points' value comes off after the member discount. Every sale to a customer earns points on what was actually paid. The database checks the balance and works out the points again, so a balance cannot go below zero.
 
-**Still to do.** Promo rules like "buy 2 get 1" are not built yet (product promos and stamp cards are in section 16).
+Promos, buy X get Y offers and stamp cards are in section 16.
 
 ## 11. Money in rupiah, checkout, shifts and debts
 
@@ -431,7 +444,7 @@ Example with 11% tax and rounding to Rp 1.000: Rp 349.000 − voucher 10% (Rp 34
 
 **Pay later.** With a customer chosen, "Pay later" records the sale (stock goes down) with nothing paid. It then shows on the Debts page and on the receipt as still to pay, until payments (`recordSalePayment`) cover it. Every payment, at the till or later, is a row in `sale_payments`. That is what shift recaps add up, so money is counted on the day it actually arrives.
 
-**Shifts.** Opening a shift records the cash already in the drawer. Sales and payments while it is open are linked to it. Closing works out what should be in the drawer (opening cash + cash payments + cash in − cash out) and compares it with what was counted. Selling without an open shift still works; those sales are just not in any recap.
+**Shifts.** Opening a shift records the cash already in the drawer. Sales and payments while it is open are linked to it. Closing works out what should be in the drawer (opening cash + cash payments + cash in − cash out − cash refunds) and compares it with what was counted. Selling without an open shift still works; those sales are just not in any recap.
 
 **Supplier bills.** Add a bill on the Debts page, or tick "Not paid yet" when recording a material purchase: the stock and average cost are updated straight away, and the bill waits on the Debts page until it is paid.
 
@@ -484,6 +497,7 @@ These follow Randu's accounting reports (journal, ledger, trial balance, profit 
 - **Stock change or stock count:** stock differences against the stock account, at today's cost for products and the average cost for materials.
 - **Other supplier bill:** other supplier bills / we owe suppliers. **Bill paid:** we owe suppliers / cash or bank.
 - **Owner's capital:** cash / owner's capital, and owner's drawings / cash.
+- **Return:** sales returns (4-1050) for the refund without its tax, and tax collected (PPN) for the tax in it / cash or bank, by how it was paid back. If the goods went back on the shelf, also stock of perfumes / cost of goods sold, at the cost stored on the sale. The return's own stock movement is not booked again as a stock change.
 
 **Manual entries** (`/accounting/entries`) are only for what the app cannot know: opening balances, equipment, loans, bank fees, PPN or PPh paid, cash put in the bank. They are stored in `journal_entries` and `journal_lines` and must balance.
 
@@ -493,7 +507,7 @@ These follow Randu's accounting reports (journal, ledger, trial balance, profit 
 
 **Report lists come from the chart.** Profit and loss and the balance sheet take their accounts from the chart of accounts by type, so a new account (like Partner commissions) shows up in them on its own. Before, the operating expenses were a hand-written list that left Partner commissions out of profit and loss.
 
-**Not covered yet:** cash moves inside a shift (cash in / out of the drawer is not an expense; record real expenses on the Expenses page), and refunds.
+**Not covered yet:** cash moves inside a shift (cash in / out of the drawer is not an expense; record real expenses on the Expenses page).
 
 ## 15. Staff, attendance and payroll
 
@@ -527,9 +541,26 @@ At the POS (`tillPrice` in `src/app/pos/page.tsx`) a product's price is its pric
 
 `record_sale()` (version 5) counts stamps in the same transaction as the sale: it checks the customer has a full card, that the card's discount is no more than its value and that the sale's discount covers it, then takes the card's stamps off and adds the new ones. The demo store follows the same rules. The receipt shows the stamp card discount and the stamps earned, and the Customers page shows each customer's stamps under their points.
 
-**Order of discounts at checkout** (`cartTotals`): items (at price-list or promo prices), minus the member discount, minus the voucher, minus a stamp card, minus points, plus tax on what is left, then rounding.
+**Category promos.** A promo can cover a whole category instead of one product, so every product in it (including ones added later) gets the % or amount off. When a product has more than one running promo, the lowest price wins.
 
-**Not covered yet:** promos on a whole category, "buy 2 get 1" offers, happy-hour times within a day, and stamp cards that expire.
+**Buy X get Y** (`buy_get`). Buy a number of items and get more free, on one product or a whole category (for example buy 2 get 1 on all Woody perfumes). The rules, shared by the till, the online basket and `place_online_order()`:
+
+- Only items at their normal price count. An item already on a % or amount promo, on a price list, or in a bundle does not.
+- The items of a category offer count together, and the cheapest of them are the free ones.
+- Each product counts towards one offer at most: an offer on the product comes before one on its category, then the newest offer.
+- Free items become their own line at price 0, named after the offer (or "Buy 2 get 1" when it has no name), so receipts, stock, reports and cost (HPP) count them like any other item. Profit drops by their cost.
+
+`freeUnits` works out how many of each line are free and `splitFree` turns them into the price-0 lines that are recorded. The POS shows the offer on the product card and "1 free" on the cart line; the shop page does the same in the basket. Receipts and orders show a price-0 line as Free.
+
+**Order of discounts at checkout** (`cartTotals`): items (at price-list or promo prices, free items at 0), minus the member discount, minus the voucher, minus a stamp card, minus points, plus tax on what is left, then rounding.
+
+**Happy hours.** A promo or an offer can also have times (from 15:00 until 17:00; the end is not included) and days of the week (for example Fri–Sun). Both follow the shop's clock: the time zone on the Settings page (WIB, Jakarta, unless changed to WITA or WIT), so a till or a phone set to another zone does not change them. The promo list shows when each one runs and says "Not now" outside its times. The rule is `promoStatus()` in the app and `promo_runs_at()` in the database:
+
+- At the POS, an item keeps the price it had when it went into the cart. The product cards look at the clock again every 30 seconds, and a running happy hour shows "until 17:00" on the card.
+- Online, `promo_running()` decides in the database, for the prices, the offers listed and the order. The shop page sends only what is running, so the visitor's own clock never matters.
+- Before this, the online store compared promo days with the database's date, which is UTC, so a promo started and ended at 07:00 in Jakarta instead of at midnight. It now uses the shop's clock too.
+
+**Not covered yet:** happy hours that run past midnight (make two promos), stamp cards that expire, and offers that mix products from different categories. Voucher expiry dates are still checked against the database's date (UTC), so in Jakarta a voucher still works until 07:00 on the day after it expires.
 
 ## 17. Consignment and partners
 
@@ -601,11 +632,62 @@ The customer then sees `/shop/<address>/order/<id>`: where the order is (sent, c
 
 **The shop's side** (`/orders`, the whole team, like the till). New orders wait under **Waiting**. **Confirm** (`accept_online_order()`) finds the customer by WhatsApp number, or adds them, then records the order through `record_sale()` at the main shop, with today's tax and rounding, paid (choose how) or owed, and the note "Online order WEB-0001". From then on it is an ordinary sale: stock goes down (and is checked again), the customer earns points and stamps, and it is in reports, the books and the Debts page. **Turn down** changes no stock, and the reason is shown to the customer. **Mark picked up** or **Mark delivered** closes it. Each order has a WhatsApp button with a message ready for where the order is.
 
+**Delivery fee.** A shop that delivers can set a flat fee on `/online-store`, and an amount from which delivery is free (the goods before tax; leave it empty if delivery is never free). With no fee, delivery cost is agreed on WhatsApp as before. The shop page shows the fee in the basket once the customer chooses delivery, and how much more they need for free delivery. The rules (`deliveryFeeFor`, `onlineTotals`):
+
+- `place_online_order()` fixes the fee on the order when it is placed, so changing the fee later does not change waiting orders.
+- Tax and rounding are worked out on the goods only, and the fee is added on top.
+- On **Confirm**, `accept_online_order()` records the sale as before, then adds the fee to its total (and to its payment when paid) and keeps it apart in `sales.delivery_fee`.
+- Points and stamps are earned on the goods only. The receipt shows the fee as Delivery.
+- Reports, sales by staff and sales by location leave it out of revenue, since it is not goods sold. The Reports profit and loss adds it after gross profit ("Delivery fees charged"), and the books put it to other income (4-9000), so courier costs entered as expenses are set against it.
+
 **In demo mode** the store, the product listings and the orders are in Dexie (`demoOnlineSettings`, `demoOnlineListings`, `demoOnlineOrders`), so the shop page only works in the same browser as the app.
 
-**Not covered yet:** delivery fees on the order (agree them on WhatsApp; the sale holds the items only), product photos, online payment through a payment gateway, holding stock for waiting orders (it is checked when ordering and again when confirming), orders from a branch's stock, and stronger bot protection than the limit per number.
+**Not covered yet:** delivery fees by area or distance, product photos, online payment through a payment gateway, holding stock for waiting orders (it is checked when ordering and again when confirming), orders from a branch's stock, and stronger bot protection than the limit per number.
 
-## 21. How to do common things
+## 21. Returns and refunds
+
+A customer brings goods back. This follows Randu's sales returns (retur penjualan), shaped so a return never rewrites the sale: it is a record of its own (RET-0001, RET-0002 ...) that the receipt, reports, the books and the till subtract on the day it was made.
+
+**Taking goods back** (**Return items** on `/sales/<id>`, owners and managers only). Type how many of each item come back, how much money is given back and how (cash, card, QRIS, transfer, other), whether the goods go back on the shelf, and an optional reason. The refund suggests itself: what the customer paid for those items, after the sale's discounts, with its tax and rounding, and without a delivery fee (`suggestedRefund`). It can be changed (for example 0 for an exchange, or less for a used item), and **Use Rp ...** puts the suggestion back. A sale can be returned in several goes.
+
+**What `return_sale()` checks and does** (one transaction, safe to retry because the return id is made in the browser):
+
+- Refuses staff, a sale still owed (take the payment first, or there would be money given back that was never paid), and a consignment sale (use **Record returned** on the Consignment page).
+- Never more of an item than was sold less earlier returns, and never more money than was paid less earlier refunds.
+- **Stock.** Back on the shelf at the shop the sale was made at, with a `sale_return` movement shown as "Returned by a customer · RET-0001" on the Inventory page. Unticked, the goods are written off: nothing goes back and their cost stays in cost of goods sold.
+- **Points and commission.** The points the returned share of the sale earned come off the customer (never below 0), and the partner commission on the sale drops by the same share.
+- **Tax.** The PPN inside the refund (`tax_back`, the sale's share of tax in what was paid for the goods) comes off the tax collected.
+- **The till.** A cash refund is linked to the shift open at the sale's shop, so the shift expects that much less cash; the recap lists it. Refunds by other methods leave the drawer alone.
+
+**Where it shows.** The receipt lists each return (and the WhatsApp message does too); the Sales list marks the sale; the Reports page takes returns made in the period off revenue, tax, units and cost of goods, by day, product and payment method, and says how much was given back; the books post it to Sales returns (section 14), so profit and loss shows sales and returns apart and the cash flow shows "Refunded to customers".
+
+**Not covered yet:** returns on a sale still owed (a credit note that lowers what is owed), taking back stamps, undoing a return, and exchanges as one step (record a return with no refund, then a new sale).
+
+## 22. Connecting an AI assistant (MCP)
+
+The owner can connect Claude, or any app that speaks MCP (the Model Context Protocol), and ask about the shop in plain words: "How did this week's sales compare with last week?", "Which perfumes are running low?", "Who still owes us money?". The assistant can only read; nothing it does changes the shop.
+
+**The pieces.**
+
+- **`/connections`** (owner only, under Admin in the sidebar). Make a key named for the computer or app it is for, copy it (it is shown once), then follow the setup steps on the page, which come filled in with the key. **Revoke** cuts that assistant off at once. At most 10 keys in use per shop.
+- **`src/lib/mcp/keys.ts`**. The key is made in the browser (`bzk_` and 32 random bytes) and never stored: only its SHA-256 hash and its last 4 characters go to the database. A copy of the database therefore holds no working key, and nobody can show a key again.
+- **`/api/mcp`** (`src/app/api/mcp/route.ts`). The MCP server, over Streamable HTTP without sessions: each POST carries one JSON-RPC message (`initialize`, `tools/list`, `tools/call`, `ping`; batches for older clients) and gets a plain JSON answer; GET and DELETE get 405. The key comes as `Authorization: Bearer bzk_...`, never in a URL. The page is not behind the login (`isPublicPath`): the key is the sign-in.
+- **`src/lib/mcp/tools.ts`**. The seven tools, their descriptions (what the assistant reads to choose one) and their arguments: `shop_overview`, `sales_summary` (any range up to 366 days), `list_products`, `recent_sales`, `find_customers` (by name or phone in any format), `online_orders` and `money_owed`. All are marked read-only.
+- **`mcp_query()`** in the database (migration `20261205000500`). Checks the key on every call (unknown, revoked, or its maker is no longer the owner: refused), works out the shop from it and runs the tool. The tool functions take a shop id, so nobody may call them directly; only `mcp_query()` is open to visitors.
+
+**The figures** match the Reports page: revenue is after discounts and returns, without tax (PPN) and delivery fees; takings is the money taken; days follow the shop's clock (the time zone on the Settings page).
+
+**Guards.** A web page on another site cannot call in (the Origin is checked); bodies are limited to 100 KB; each key gets at most 120 requests a minute (counted in memory, so per server instance); arguments are checked in the route (zod) and again in the database. Wrong arguments go back to the assistant as a tool error it can read and fix; a bad key gets 401.
+
+**Personal data.** `find_customers`, `online_orders` and `money_owed` return customers' names and phone numbers (and delivery addresses), which then go to the AI company behind the assistant. The Connections page says so and asks the owner to treat a key like a password.
+
+**Demo mode.** The shop's data is in the browser, where the server cannot read it, so the endpoint answers with the sample products and no sales, and any well-formed key works. The key list is kept in the browser's localStorage (names and last 4 characters only).
+
+**Connecting.** Claude Code: `claude mcp add --transport http biznizer <address>/api/mcp --header "Authorization: Bearer <key>"`. Claude Desktop: `npx mcp-remote <address>/api/mcp` in `claude_desktop_config.json`, with the key in an `env` value (needs Node.js). While the app runs on `localhost`, only an assistant on the same computer can reach it.
+
+**Not covered yet:** sign-in with OAuth (needed to add Biznizer under Connectors in claude.ai and the Claude apps), tools that change things (recording a sale, adjusting stock), keys for managers or staff limited to their role, a request limit shared across server instances, and keys that expire on their own.
+
+## 23. How to do common things
 
 - **Add a page:** create `src/app/<name>/page.tsx`, start it with `<AppNav title="..." />`, then add it to `navGroups` in `src/components/app-sidebar.tsx`. If it should be restricted, also add its path to `roleCanAccess` in `src/lib/supabase/proxy.ts`. A public page (no login) goes in `HIDDEN_ON` in the sidebar file and in `isPublicPath` in `src/lib/supabase/proxy.ts` instead, and must get its data only through security-definer functions granted to `anon`, like the online store's.
 - **Add a new kind of data:** write a migration for the table, add a repository function in `src/lib`, add the matching function in `src/lib/demo/store.ts` (and a table in `src/lib/offline/database.ts`), then call the repository function from the page.
@@ -613,3 +695,26 @@ The customer then sees `/shop/<address>/order/<id>`: where the order is (sent, c
 - **Change a colour or the glass look:** edit `src/app/globals.css`.
 - **Before committing:** run `npm run lint` and `npm run build`.
 - **Before applying migrations to Supabase:** run `npm run test:migrations` (Docker Desktop must be running). When a migration adds or changes a database function, add checks for it at the end of `scripts/migration-tests/behaviour-tests.sql`.
+
+## 24. Linking your own website
+
+The shop also sells on its own website (the Vinoux store: its own Next.js app with Midtrans for payments, in a separate repository). The website takes the orders and the money; Biznizer keeps the stock, the customers, the sales and the books. They meet in one database function.
+
+**The pieces.**
+
+- **`/website`** (owner only, under Admin). Make a website key named for the website, copy it (shown once), and paste the three lines the page shows into the website's server settings: `BIZNIZER_SUPABASE_URL` and `BIZNIZER_SUPABASE_KEY` (the project's address and publishable key, both public) and `BIZNIZER_WEBSITE_KEY` (the secret). At most 3 keys in use. **Revoke** cuts the website off at once.
+- **`src/lib/website/keys.ts`**. Like connection keys: made in the browser (`bzw_` and 32 random bytes), only the SHA-256 hash and the last 4 characters are stored. A different prefix and table from connection keys, because a website key records sales while a connection key can only read.
+- **`website_call(key, action, args)`** in the database (migration `20261206000100`), called by the website's server as `POST /rest/v1/rpc/website_call` with the publishable key. Open to visitors; the key is the sign-in, checked on every call (unknown, revoked, or its maker is no longer the owner: refused). Its helpers take a shop id, so only it may call them.
+
+**The actions.**
+
+- `whoami`: the shop's name, to check the key while setting up.
+- `stock` (`{ skus: [...] }`, 1 to 50): each SKU's name, price and what the **main shop** has (`main_stock()`, 0 for a product taken off the catalog), and the SKUs no product has. The website asks before taking a payment.
+- `place_order`: hands over a paid order: the website's order number (`reference`), the customer's name and phone, the address, the lines (SKU, name, quantity, price paid each), the discount, the delivery fee, the total (checked: items less discount plus delivery), how it was paid (`card`, `qris`, `transfer` or `other`, with a label such as "GoPay"), and the gift card text. It lands on **Orders** as `WEB-0001 ...` (numbered with the shop's own online orders), always a delivery, and is recorded at once as a sale, as the owner who made the key: at the website's prices and discount, paid the way the customer paid, to the customer found or added by phone, from the main shop's stock. The note says how it was paid, the discount, and the gift card to write. Sending the same order again (a retry) finds it by its reference: no second order or sale.
+- `order_status` (`{ reference }`): waiting, confirmed, delivered or turned down, with the reason a waiting order is held and the reason given when turned down, so the website's order page can show it.
+
+**PPN.** Website prices include PPN. When the shop charges tax (Settings), `website_record_sale()` works it out of the prices: each line's price without PPN (rounded to the rupiah, or rounded up when rounding down would leave the lines short of what was paid), a discount that brings the goods to what was paid before tax (the website's discount, plus the few rupiah the rounding up added), and the tax on top, so the sale still comes to exactly what the customer paid. With no tax, the sale is the website's prices and discount as they are.
+
+**When it cannot be recorded** (a SKU no product has, or not enough at the main shop), the order still arrives, waits on Orders with the reason in red (`hold_reason`), and has one **Confirm** button (no "pay later": it was paid on the website). Fix the reason (give the product that SKU, or add the stock), then Confirm records it the website's way. **Turn down** sends the reason to the website; the refund itself is made on the payment provider's dashboard.
+
+**Not covered yet:** refunds and returns made on the website are not sent over (record a return on the sale here as well), stock held for a website order still waiting for payment, selling from a branch's stock, and a webhook from Biznizer back to the website (the website asks for an order's status instead).

@@ -17,7 +17,11 @@ type Draft = { sellOnline: boolean; description: string };
 const NOT_LISTED: Draft = { sellOnline: true, description: "" };
 
 export default function OnlineStorePage() {
-  const { formatMoney, t, tx } = useLocale();
+  const { currency, formatMoney, convertInput, parseInput, t, tx } = useLocale();
+  // The delivery amounts are kept in rupiah; these hold what is being typed (in the chosen currency) until the box is left.
+  const [feeDrafts, setFeeDrafts] = useState<{ fee?: string; freeFrom?: string }>({});
+  const money = (value: number) => (value ? String(Number(convertInput(value).toFixed(currency === "IDR" ? 0 : 2))) : "");
+  const toRupiah = (value: string) => (value.trim() === "" ? 0 : Math.max(Math.round(parseInput(value)), 0));
   const [role, setRole] = useState<StoreRole | null>(null);
   const [saved, setSaved] = useState<OnlineStoreSettings | null>(null);
   const [form, setForm] = useState<OnlineStoreSettings>(DEFAULT_ONLINE);
@@ -36,6 +40,7 @@ export default function OnlineStorePage() {
       setRole(currentRole);
       setSaved(settings);
       setForm(settings ?? DEFAULT_ONLINE);
+      setFeeDrafts({});
       setProducts([...catalog].sort((left, right) => (left.category || "￿").localeCompare(right.category || "￿") || left.name.localeCompare(right.name)));
       setListings(Object.fromEntries(listingRows.map((row) => [row.productId, { sellOnline: row.sellOnline, description: row.description }])));
       setDrafts({});
@@ -191,6 +196,29 @@ export default function OnlineStorePage() {
               </div>
               {!form.pickup && !form.delivery ? <p className="mt-1 text-xs text-brand-strong">{t("Choose at least one.", "Pilih minimal satu.")}</p> : null}
             </fieldset>
+
+            {form.delivery ? (
+              <div className="grid gap-5 sm:grid-cols-2">
+                <label className="block text-sm font-semibold text-ink">
+                  {t("Delivery fee", "Ongkos kirim")} ({currency})
+                  <input className="input-field" min="0" placeholder="0" step="any" type="number" value={feeDrafts.fee ?? money(form.deliveryFee)} onBlur={() => setFeeDrafts({ ...feeDrafts, fee: undefined })} onChange={(event) => { setFeeDrafts({ ...feeDrafts, fee: event.target.value }); setForm({ ...form, deliveryFee: toRupiah(event.target.value) }); }} />
+                  <span className="mt-1 block text-xs font-normal leading-5 text-muted">
+                    {form.deliveryFee > 0
+                      ? t(`${formatMoney(form.deliveryFee)} is added to each delivery order, after tax.`, `${formatMoney(form.deliveryFee)} ditambahkan ke setiap pesanan kirim, setelah pajak.`)
+                      : t("Leave empty if delivery is free or you agree the cost on WhatsApp.", "Kosongkan jika gratis ongkir atau ongkir disepakati lewat WhatsApp.")}
+                  </span>
+                </label>
+                <label className="block text-sm font-semibold text-ink">
+                  {t("Free delivery from", "Gratis ongkir mulai")} ({currency})
+                  <input className="input-field" disabled={!form.deliveryFee} min="0" placeholder="0" step="any" type="number" value={feeDrafts.freeFrom ?? money(form.freeDeliveryFrom)} onBlur={() => setFeeDrafts({ ...feeDrafts, freeFrom: undefined })} onChange={(event) => { setFeeDrafts({ ...feeDrafts, freeFrom: event.target.value }); setForm({ ...form, freeDeliveryFrom: toRupiah(event.target.value) }); }} />
+                  <span className="mt-1 block text-xs font-normal leading-5 text-muted">
+                    {form.deliveryFee > 0 && form.freeDeliveryFrom > 0
+                      ? t(`Orders of ${formatMoney(form.freeDeliveryFrom)} or more (before tax) are delivered free.`, `Pesanan ${formatMoney(form.freeDeliveryFrom)} atau lebih (sebelum pajak) gratis ongkir.`)
+                      : t("Leave empty if every delivery pays the fee.", "Kosongkan jika setiap pengiriman dikenai ongkir.")}
+                  </span>
+                </label>
+              </div>
+            ) : null}
 
             <label className="block text-sm font-semibold text-ink">
               {t("Instructions shown at checkout", "Petunjuk saat checkout")}

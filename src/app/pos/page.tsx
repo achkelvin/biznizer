@@ -12,11 +12,11 @@ import { offlineDatabase } from "@/lib/offline/database";
 import { getPartners, type Partner } from "@/lib/partners/repository";
 import { getDeviceLocationId, getLocations, getLocationStock, MAIN_SHOP, setDeviceLocationId, stockAt, usableDeviceLocation, type Location, type LocationStockRow } from "@/lib/locations/repository";
 import { getPriceLevels, levelPrice, type PriceLevel } from "@/lib/price-lists/repository";
-import { bestPromo, DEFAULT_STAMPS, fullCards, getPromos, getStampSettings, promoPrice, stampsEarned, type ProductPromo, type StampSettings } from "@/lib/promos/repository";
+import { bestPromo, buyGetOffer, DEFAULT_STAMPS, freeUnits, fullCards, getPromos, getStampSettings, promoPrice, splitFree, stampsEarned, type ProductPromo, type StampSettings } from "@/lib/promos/repository";
 import { customerPriceLevelId, getTiers, memberDiscountPct, tierOf, type CustomerTier } from "@/lib/tiers/repository";
 import { localDateKey } from "@/lib/reports/summary";
 import { cartTotals, PAYMENT_METHODS, recordSale, toSalePayload, type CartLine, type HeldSale, type PaymentMethod } from "@/lib/sales/repository";
-import { DEFAULT_SETTINGS, findVoucher, getStoreSettings, getVouchers, voucherProblem, type StoreSettings, type Voucher, type VoucherProblem } from "@/lib/settings/repository";
+import { DEFAULT_SETTINGS, findVoucher, getStoreSettings, getVouchers, shopClock, voucherProblem, type StoreSettings, type Voucher, type VoucherProblem } from "@/lib/settings/repository";
 import { getOpenShift, type Shift } from "@/lib/shifts/repository";
 import { isAuthDisabled } from "@/lib/env";
 import { AppNav } from "@/components/top-nav";
@@ -63,6 +63,12 @@ export default function PointOfSale() {
   // The last sale recorded online, so its receipt can be opened, printed or shared.
   const [lastSaleId, setLastSaleId] = useState<string | null>(null);
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
+  // Now, for promo hours. Moves on every 30 seconds, so a happy hour starts and ends on time.
+  const [clockTick, setClockTick] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockTick(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [vouchers, setVouchers] = useState<Voucher[]>([]);
   const [voucherInput, setVoucherInput] = useState("");
   // The code the cashier applied. Checked on every change to the cart, so a voucher can stop applying.
@@ -186,7 +192,18 @@ export default function PointOfSale() {
   const memberPct = memberDiscountPct(customer, tiers);
   const memberTier = tierOf(customer, tiers);
   const priceLevel = priceLevels.find((level) => level.id === priceLevelId) ?? null;
-  const subtotal = cart.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
+  // Promo days and hours follow the shop's clock (its time zone is in Settings).
+  const promoClock = shopClock(settings.timeZone, clockTick);
+  /** How an offer is named: its own name, or "Buy 2 get 1". */
+  const offerLabel = (promo: ProductPromo) => promo.name || t(`Buy ${promo.buyQty} get ${promo.getQty}`, `Beli ${promo.buyQty} gratis ${promo.getQty}`);
+  // "Buy X get Y" offers: the free items are split off as lines at price 0, and those lines are
+  // what the totals and the sale use. Bundles never count towards an offer.
+  const free = freeUnits(cart.filter((line) => !line.bundleKey).map((line) => {
+    const product = products.find((row) => row.id === line.productId);
+    return { key: line.key, productId: line.productId, categoryId: product?.categoryId ?? null, unitPrice: line.unitPrice, normalPrice: product?.price ?? -1, quantity: line.quantity };
+  }), promos, promoClock);
+  const pricedCart = splitFree(cart, free, offerLabel);
+  const subtotal = pricedCart.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
   const appliedVoucher = appliedCode ? findVoucher(vouchers, appliedCode) : undefined;
   const voucherIssue = appliedCode ? voucherProblem(appliedVoucher, subtotal, localDateKey(new Date())) : null;
   const activeVoucher = appliedCode && !voucherIssue ? appliedVoucher : undefined;
@@ -196,11 +213,11 @@ export default function PointOfSale() {
   const cardProgress = customer && customer.stamps > 0 ? customer.stamps % stampRules.stampsNeeded || stampRules.stampsNeeded : 0;
   const cardsToUse = useCard && cardsHeld > 0 ? 1 : 0;
   const checkout = { discountPct: memberPct, voucher: activeVoucher ? { kind: activeVoucher.kind, value: activeVoucher.value } : null, stampValue: cardsToUse * stampRules.reward, taxPct: settings.taxPct, roundingStep: settings.roundingStep };
-  const beforePoints = cartTotals(cart, checkout);
+  const beforePoints = cartTotals(pricedCart, checkout);
   // Points the cashier asked to use, limited to the balance and to what is left before tax.
   const maxPoints = customer ? maxRedeemable(beforePoints.subtotal - beforePoints.discount, customer.points, loyalty) : 0;
   const pointsToUse = Math.min(maxPoints, Math.max(0, Math.floor(Number(pointsInput) || 0)));
-  const totals = cartTotals(cart, { ...checkout, pointsValue: pointsToUse * loyalty.pointValue });
+  const totals = cartTotals(pricedCart, { ...checkout, pointsValue: pointsToUse * loyalty.pointValue });
   // Points are earned on what was spent, not on the tax.
   const willEarn = customer ? pointsEarned(totals.total - totals.tax, loyalty) : 0;
   const units = cart.reduce((sum, line) => sum + line.quantity, 0);
@@ -208,7 +225,6 @@ export default function PointOfSale() {
   const earnParts = [willEarn > 0 ? t(`${willEarn} ${willEarn === 1 ? "point" : "points"}`, `${willEarn} poin`) : null, willStamp > 0 ? t(`${willStamp} ${willStamp === 1 ? "stamp" : "stamps"}`, `${willStamp} stempel`) : null].filter(Boolean);
   // Change to give back for cash, when the cashier typed what the customer handed over.
   const change = paymentMethod === "cash" && !payLater && cashReceived ? parseInput(cashReceived) - totals.total : null;
-  const today = localDateKey(new Date());
 
   /**
    * A product's price at the till: its price-list price, or the best running promo on its normal
@@ -216,11 +232,11 @@ export default function PointOfSale() {
    */
   const tillPrice = (product: CatalogProduct, level: PriceLevel | null) => {
     const listed = levelPrice(product, level);
-    const promo = bestPromo(promos, product.id, product.price, today);
+    const promo = bestPromo(promos, product, promoClock);
     const onPromo = promo ? promoPrice(product.price, promo) : listed;
     return onPromo < listed && promo ? { price: onPromo, promo } : { price: listed, promo: null };
   };
-  const promoLabel = (promo: ProductPromo) => promo.name || (promo.kind === "percent" ? `−${promo.value}%` : t("Promo", "Promo"));
+  const promoLabel = (promo: ProductPromo) => promo.kind === "buy_get" ? offerLabel(promo) : promo.name || (promo.kind === "percent" ? `−${promo.value}%` : t("Promo", "Promo"));
 
   /** How many of a product are already in the cart, alone and inside bundles. */
   const inCart = useCallback((productId: string, lines: CartLine[]) => lines.filter((line) => line.productId === productId).reduce((sum, line) => sum + line.quantity, 0), []);
@@ -329,7 +345,7 @@ export default function PointOfSale() {
     }
 
     setLastSaleId(null);
-    const payload = toSalePayload(crypto.randomUUID(), cart, paymentMethod, {
+    const payload = toSalePayload(crypto.randomUUID(), pricedCart, paymentMethod, {
       customer: customer ? { id: customer.id, discountPct: memberPct } : null,
       points: { redeemed: pointsToUse, pointValue: loyalty.pointValue },
       stamps: { cards: cardsToUse, reward: stampRules.reward },
@@ -503,10 +519,13 @@ export default function PointOfSale() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {products.map((product) => {
               const till = tillPrice(product, priceLevel);
+              // An offer counts items at their normal price, so it shows only when nothing else is cheaper.
+              const offer = till.price === product.price ? buyGetOffer(promos, product, promoClock) : null;
+              const badge = till.promo ?? offer;
               return (
               <button className="group inset-panel p-4 text-left transition duration-200 hover:-translate-y-0.5 hover:border-brand hover:shadow-[0_10px_24px_rgba(199,92,59,0.08)] disabled:cursor-not-allowed disabled:opacity-40" disabled={stockLeft(product) <= 0} key={product.id} onClick={() => addToCart(product)}>
                 <div className="flex aspect-[4/3] items-end rounded-xl bg-[#efe4d8] p-4 text-4xl font-semibold text-brand transition group-hover:bg-[#f3d7c8]">{product.name.slice(0, 1)}</div>
-                <p className="mt-4 flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-[0.2em] text-subtle"><span className="truncate">{product.category === "Uncategorized" ? t("Uncategorized", "Tanpa kategori") : product.category}</span>{till.promo ? <span className="shrink-0 rounded-full bg-success-soft px-2 py-0.5 tracking-[0.08em] text-success">{promoLabel(till.promo)}</span> : null}</p>
+                <p className="mt-4 flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-[0.2em] text-subtle"><span className="truncate">{product.category === "Uncategorized" ? t("Uncategorized", "Tanpa kategori") : product.category}</span>{badge ? <span className="shrink-0 rounded-full bg-success-soft px-2 py-0.5 tracking-[0.08em] text-success">{promoLabel(badge)}{badge.endsAt ? ` · ${t(`until ${badge.endsAt}`, `s.d. ${badge.endsAt}`)}` : ""}</span> : null}</p>
                 <div className="mt-2 flex items-center justify-between gap-4">
                   <span className="font-semibold text-ink">{product.name}</span>
                   <span className="text-right text-sm font-medium text-ink">{formatMoney(till.price)}{till.price !== product.price ? <span className="block text-xs font-normal text-muted line-through">{formatMoney(product.price)}</span> : null}</span>
@@ -636,20 +655,24 @@ export default function PointOfSale() {
                   </div>
                   <p className="mt-1 text-xs text-muted">{group.lines.map((line) => `${line.quantity}× ${line.name}`).join(", ")}</p>
                 </div>
-              ) : group.lines.map((line) => (
+              ) : group.lines.map((line) => {
+                const given = free.get(line.key);
+                return (
                 <div className="flex items-center justify-between gap-3 border-b border-ink/10 py-3 text-sm" key={line.key}>
                   <span className="min-w-0">
                     <span className="block truncate text-ink">{line.name}</span>
                     <span className="text-xs text-muted">{formatMoney(line.unitPrice)}{line.promoName ? <span className="ml-1 font-semibold text-success">· {line.promoName}</span> : null}</span>
+                    {given ? <span className="block text-xs font-semibold text-success">{t(`${given.free} free`, `${given.free} gratis`)} · {offerLabel(given.promo)}</span> : null}
                   </span>
                   <span className="flex shrink-0 items-center gap-2">
                     <button aria-label={t(`One less ${line.name}`, `Kurangi ${line.name}`)} className={stepClass} onClick={() => changeQuantity(line, -1)} type="button">−</button>
                     <span className="w-5 text-center font-semibold">{line.quantity}</span>
                     <button aria-label={t(`One more ${line.name}`, `Tambah ${line.name}`)} className={stepClass} disabled={(products.find((product) => product.id === line.productId)?.stock ?? 0) <= inCart(line.productId, cart)} onClick={() => changeQuantity(line, 1)} type="button">+</button>
-                    <span className="w-20 text-right font-medium text-ink">{formatMoney(line.quantity * line.unitPrice)}</span>
+                    <span className="w-20 text-right font-medium text-ink">{formatMoney((line.quantity - (given?.free ?? 0)) * line.unitPrice)}</span>
                   </span>
                 </div>
-              )))
+                );
+              }))
             )}
           </div>
 

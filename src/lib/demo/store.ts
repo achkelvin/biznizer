@@ -11,7 +11,7 @@ import type { Bundle, BundleInput } from "@/lib/bundles/repository";
 import type { CapitalInput, CapitalMove } from "@/lib/capital/repository";
 import type { Payable, PayableInput, Receivable } from "@/lib/debts/repository";
 import { localDateKey } from "@/lib/reports/summary";
-import { DEFAULT_SETTINGS, voucherProblem, type StoreSettings, type Voucher, type VoucherInput } from "@/lib/settings/repository";
+import { DEFAULT_SETTINGS, shopClock, voucherProblem, type StoreSettings, type Voucher, type VoucherInput } from "@/lib/settings/repository";
 import type { Shift, ShiftDetail, SalePayment } from "@/lib/shifts/repository";
 import type { CatalogProduct } from "@/lib/catalog/types";
 import { pointsEarned, type Customer, type CustomerInput, type CustomerSale, type LoyaltySettings } from "@/lib/customers/repository";
@@ -20,8 +20,8 @@ import type { InventoryMovement } from "@/lib/inventory/repository";
 import { documentTotals, type DocumentKind, type Invoice, type InvoiceInput, type InvoiceLine, type InvoiceView, type QuoteStatus } from "@/lib/invoices/repository";
 import { sortLines, type StockCount, type StockCountLine } from "@/lib/stock-counts/repository";
 import type { PriceLevel } from "@/lib/price-lists/repository";
-import { bestPromo, DEFAULT_STAMPS, promoPrice, stampsEarned, type ProductPromo, type PromoInput, type StampSettings } from "@/lib/promos/repository";
-import { normalizePhone, onlineTotals, type OnlineListing, type OnlineOrder, type OnlineOrderLine, type OnlineStoreSettings, type OrderInput, type PublicOrder, type Storefront } from "@/lib/online-store/repository";
+import { bestPromo, DEFAULT_STAMPS, freeUnits, normalizePromo, promoPrice, promoStatus, splitFree, stampsEarned, type OfferLine, type ProductPromo, type PromoInput, type StampSettings } from "@/lib/promos/repository";
+import { deliveryFeeFor, normalizePhone, onlineTotals, type OnlineListing, type OnlineOrder, type OnlineOrderLine, type OnlineStoreSettings, type OrderInput, type PublicOrder, type Storefront } from "@/lib/online-store/repository";
 import { commissionFor, type Partner, type PartnerInput, type PartnerPayout, type PartnerSale, type PayoutInput } from "@/lib/partners/repository";
 import { lineLeft, type Consignment, type ConsignmentInput, type LineQuantity } from "@/lib/consignment/repository";
 import type { AssetInput, DisposalAccount, FixedAsset } from "@/lib/assets/repository";
@@ -35,6 +35,7 @@ import { blendedCost, type ProductionInputs, type ProductionResults } from "@/li
 import type { Material, MaterialInput, MaterialMovement, MovementInput, Supplier, SupplierInput } from "@/lib/materials/repository";
 import { batchRequirements, type BatchConsumption, type BatchReceipt, type ProductionBatch } from "@/lib/production/repository";
 import type { SaleDetail, SaleRecord } from "@/lib/sales/history";
+import { refundLeft, returnableItems, taxInRefund, type ReturnInput, type SaleReturn } from "@/lib/sales/returns";
 import type { PaymentMethod, SalePayload } from "@/lib/sales/repository";
 import type { StoreRole, TeamMember } from "@/lib/supabase/auth";
 
@@ -243,6 +244,94 @@ export async function demoGetSaleDetail(saleId: string): Promise<SaleDetail | nu
 export async function demoGetSalesInRange(from: Date, to: Date): Promise<SaleDetail[]> {
   // ISO timestamps sort in time order, so a text range on createdAt is a date range.
   return db.demoSales.where("createdAt").between(from.toISOString(), to.toISOString(), true, false).reverse().toArray();
+}
+
+// ---------- Returns ----------
+
+export async function demoGetSaleReturns(saleId: string): Promise<SaleReturn[]> {
+  return db.demoReturns.where("saleId").equals(saleId).sortBy("createdAt");
+}
+
+export async function demoGetRefundTotals(saleIds: string[]): Promise<Record<string, number>> {
+  const rows = await db.demoReturns.where("saleId").anyOf(saleIds).toArray();
+  return rows.reduce<Record<string, number>>((totals, row) => ({ ...totals, [row.saleId]: (totals[row.saleId] ?? 0) + row.refund }), {});
+}
+
+export async function demoGetReturnsInRange(from: Date, to: Date): Promise<SaleReturn[]> {
+  return db.demoReturns.where("createdAt").between(from.toISOString(), to.toISOString(), true, false).reverse().toArray();
+}
+
+/** Same rules as return_sale in Supabase. */
+export async function demoReturnSale(returnId: string, input: ReturnInput): Promise<string> {
+  return db.transaction("rw", [db.demoSales, db.demoReturns, db.demoProducts, db.demoLocationStock, db.demoMovements, db.demoCustomers, db.demoShifts], async () => {
+    const existing = await db.demoReturns.get(returnId);
+    if (existing) return existing.number; // Sent twice: the first one stands.
+    const sale = await db.demoSales.get(input.saleId);
+    if (!sale) throw new Error("Sale not found.");
+    if (sale.consignmentId) throw new Error("These goods were sold by a consignment partner: take them back on the Consignment page.");
+    const owed = sale.total - (sale.paidAmount ?? sale.total);
+    if (owed > 0.5) throw new Error(`This sale still has ${owed} owed: record its payment before taking goods back.`);
+
+    const earlier = await db.demoReturns.where("saleId").equals(sale.id).toArray();
+    const onSale = new Map(returnableItems(sale, earlier).map((row) => [row.productId, row]));
+    const wanted = new Map<string, number>();
+    for (const item of input.items) wanted.set(item.productId, (wanted.get(item.productId) ?? 0) + item.quantity);
+    const items: SaleReturn["items"] = [];
+    for (const [productId, quantity] of wanted) {
+      const row = onSale.get(productId);
+      if (!row) throw new Error("That product is not on this sale.");
+      if (quantity > row.left) throw new Error(`Only ${row.left} of ${row.productName} can still be returned.`);
+      const lines = sale.items.filter((line) => line.productId === productId);
+      const unitCost = roundMoney(lines.reduce((sum, line) => sum + line.quantity * (line.unitCost ?? 0), 0) / row.sold);
+      items.push({ productId, productName: row.productName, quantity, unitPrice: row.unitPrice, unitCost });
+    }
+    const available = refundLeft(sale, earlier);
+    if (input.refund > available + 0.005) throw new Error(`The refund is more than the ${available} left to give back on this sale.`);
+
+    const numbers = (await db.demoReturns.toArray()).map((row) => Number(row.number.replace(/\D/g, "")) || 0);
+    const number = `RET-${String(Math.max(0, ...numbers) + 1).padStart(4, "0")}`;
+    const now = new Date().toISOString();
+    const goodsValue = roundMoney(items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0));
+
+    if (input.restock) {
+      for (const item of items) {
+        const product = await db.demoProducts.get(item.productId);
+        if (!product) continue;
+        await db.demoProducts.update(product.id, { stock: product.stock + item.quantity });
+        if (sale.locationId) await setLocationQuantity(sale.locationId, product.id, (await locationQuantity(sale.locationId, product.id)) + item.quantity);
+        await db.demoMovements.put({ id: crypto.randomUUID(), productId: product.id, productName: product.name, quantityDelta: item.quantity, reason: "sale_return", reference: number, createdAt: now, locationId: sale.locationId ?? null });
+      }
+    }
+
+    // Points and partner commission go back in proportion to the goods returned.
+    const itemsTotal = sale.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+    let pointsBack = 0;
+    let commissionBack = 0;
+    if (itemsTotal > 0) {
+      const earned = sale.pointsEarned ?? 0;
+      const customer = sale.customerId ? await db.demoCustomers.get(sale.customerId) : undefined;
+      if (customer && earned > 0) {
+        const givenBack = earlier.reduce((sum, row) => sum + row.pointsBack, 0);
+        // Points already spent cannot be taken back.
+        pointsBack = Math.max(0, Math.min(Math.round((earned * goodsValue) / itemsTotal), earned - givenBack, customer.points));
+        if (pointsBack > 0) await db.demoCustomers.update(customer.id, { points: customer.points - pointsBack });
+      }
+      const commission = sale.partnerCommission ?? 0;
+      if (sale.partnerId && commission > 0) {
+        const takenBack = earlier.reduce((sum, row) => sum + row.commissionBack, 0);
+        commissionBack = Math.max(0, Math.min(Math.round(((commission + takenBack) * goodsValue) / itemsTotal), commission));
+        if (commissionBack > 0) await db.demoSales.update(sale.id, { partnerCommission: commission - commissionBack });
+      }
+    }
+
+    // A cash refund comes out of the till open at the sale's shop.
+    const shift = input.refundMethod === "cash" ? await findOpenShift(sale.locationId ?? MAIN_SHOP) : undefined;
+    await db.demoReturns.put({
+      id: returnId, saleId: sale.id, number, goodsValue, refund: input.refund, refundMethod: input.refundMethod, taxBack: taxInRefund(sale, input.refund),
+      restock: input.restock, reason: input.reason, pointsBack, commissionBack, locationId: sale.locationId ?? null, shiftId: shift?.id ?? null, createdAt: now, items,
+    });
+    return number;
+  });
 }
 
 // ---------- Inventory ----------
@@ -553,7 +642,7 @@ export async function demoDeleteBundle(bundleId: string) {
 export async function demoGetStoreSettings(): Promise<StoreSettings> {
   const row = await db.demoStoreSettings.get("store");
   // Settings saved before invoices existed have no invoice fields yet.
-  return row ? { taxPct: row.taxPct, roundingStep: row.roundingStep, receiptFooter: row.receiptFooter, invoiceHeader: row.invoiceHeader ?? "", invoiceNotes: row.invoiceNotes ?? "", invoiceDueDays: row.invoiceDueDays ?? DEFAULT_SETTINGS.invoiceDueDays } : DEFAULT_SETTINGS;
+  return row ? { taxPct: row.taxPct, roundingStep: row.roundingStep, receiptFooter: row.receiptFooter, invoiceHeader: row.invoiceHeader ?? "", invoiceNotes: row.invoiceNotes ?? "", invoiceDueDays: row.invoiceDueDays ?? DEFAULT_SETTINGS.invoiceDueDays, timeZone: row.timeZone ?? DEFAULT_SETTINGS.timeZone } : DEFAULT_SETTINGS;
 }
 
 export async function demoSaveStoreSettings(settings: StoreSettings) {
@@ -610,15 +699,17 @@ export async function demoGetShifts(limit: number): Promise<Shift[]> {
 export async function demoGetShiftDetail(shiftId: string): Promise<ShiftDetail | null> {
   const shift = await db.demoShifts.get(shiftId);
   if (!shift) return null;
-  const [payments, cashMoves, sales] = await Promise.all([
+  const [payments, cashMoves, sales, returns] = await Promise.all([
     db.demoPayments.where("shiftId").equals(shiftId).toArray(),
     db.demoCashMoves.where("shiftId").equals(shiftId).sortBy("createdAt"),
     db.demoSales.toArray(),
+    db.demoReturns.where("shiftId").equals(shiftId).sortBy("createdAt"),
   ]);
   return {
     shift,
     payments,
     cashMoves,
+    refunds: returns.map((row) => ({ id: row.id, saleId: row.saleId, number: row.number, amount: row.refund, method: row.refundMethod, createdAt: row.createdAt })),
     sales: sales.filter((sale) => sale.shiftId === shiftId).map((sale) => ({ total: sale.total, discount: sale.discount ?? 0, tax: sale.tax ?? 0, paidAmount: sale.paidAmount ?? sale.total })),
   };
 }
@@ -639,14 +730,16 @@ export async function demoAddCashMove(amount: number, reason: string, locationId
   });
 }
 
-/** Same rule as close_shift in Supabase: expected = opening cash + cash payments + cash moves. */
+/** Same rule as close_shift in Supabase: expected = opening cash + cash payments + cash moves - cash refunds. */
 export async function demoCloseShift(countedCash: number, note: string, locationId: string = MAIN_SHOP) {
-  await db.transaction("rw", db.demoShifts, db.demoCashMoves, db.demoPayments, async () => {
+  await db.transaction("rw", [db.demoShifts, db.demoCashMoves, db.demoPayments, db.demoReturns], async () => {
     const shift = await findOpenShift(locationId);
     if (!shift) throw new Error("No shift is open here.");
     const payments = await db.demoPayments.where("shiftId").equals(shift.id).toArray();
     const moves = await db.demoCashMoves.where("shiftId").equals(shift.id).toArray();
-    const expectedCash = shift.openingCash + payments.filter((payment) => payment.method === "cash").reduce((sum, payment) => sum + payment.amount, 0) + moves.reduce((sum, move) => sum + move.amount, 0);
+    const refunds = await db.demoReturns.where("shiftId").equals(shift.id).toArray();
+    const expectedCash = shift.openingCash + payments.filter((payment) => payment.method === "cash").reduce((sum, payment) => sum + payment.amount, 0) + moves.reduce((sum, move) => sum + move.amount, 0)
+      - refunds.filter((row) => row.refundMethod === "cash").reduce((sum, row) => sum + row.refund, 0);
     await db.demoShifts.update(shift.id, { closedAt: new Date().toISOString(), countedCash, expectedCash, note });
   });
 }
@@ -1056,7 +1149,7 @@ export async function demoDeleteTier(tierId: string) {
 export async function demoGetAccountingSources(): Promise<AccountingSources> {
   await seedProducts();
   await seedMaterials();
-  const [sales, payments, expenses, materialMovements, payables, payablePayments, capital, inventoryMovements, products, manualEntries, assets] = await Promise.all([
+  const [sales, payments, expenses, materialMovements, payables, payablePayments, capital, inventoryMovements, products, manualEntries, assets, returns] = await Promise.all([
     db.demoSales.toArray(),
     db.demoPayments.toArray(),
     db.demoExpenses.toArray(),
@@ -1068,8 +1161,9 @@ export async function demoGetAccountingSources(): Promise<AccountingSources> {
     db.demoProducts.toArray(),
     db.demoJournal.toArray(),
     db.demoAssets.toArray(),
+    db.demoReturns.toArray(),
   ]);
-  return { sales, payments, expenses, materialMovements, payables, payablePayments, capital, inventoryMovements, productCosts: Object.fromEntries(products.map((product) => [product.id, product.cost ?? 0])), manualEntries, assets };
+  return { sales, payments, expenses, materialMovements, payables, payablePayments, capital, inventoryMovements, productCosts: Object.fromEntries(products.map((product) => [product.id, product.cost ?? 0])), manualEntries, assets, returns };
 }
 
 export async function demoGetJournalEntries(): Promise<ManualEntry[]> {
@@ -1138,7 +1232,7 @@ export async function demoClearAttendance(staffId: string, date: string) {
 /** Demo mode has one login, so every sale counts as the demo owner's. */
 export async function demoGetSalesByUser(fromIso: string, toIso: string): Promise<Record<string, number>> {
   const sales = await db.demoSales.where("createdAt").between(fromIso, toIso, true, false).toArray();
-  return { [DEMO_USER_ID]: sales.reduce((sum, sale) => sum + sale.total - (sale.tax ?? 0), 0) };
+  return { [DEMO_USER_ID]: sales.reduce((sum, sale) => sum + sale.total - (sale.tax ?? 0) - (sale.deliveryFee ?? 0), 0) };
 }
 
 export async function demoGetPayrollRuns(): Promise<PayrollRun[]> {
@@ -1210,22 +1304,26 @@ export async function demoSaveStampSettings(settings: StampSettings) {
 }
 
 export async function demoGetPromos(): Promise<ProductPromo[]> {
-  return db.demoPromos.toArray();
+  // Promos saved before category promos and offers lack the newer fields.
+  return (await db.demoPromos.toArray()).map(normalizePromo).sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 }
 
-async function assertPromoProduct(productId: string) {
-  if (!(await db.demoProducts.get(productId))) throw new Error("Product not found.");
+/** Same check as the trigger on product_promos in Supabase: the product or category must exist. */
+async function assertPromoTarget(input: PromoInput) {
+  if (input.productId && !(await db.demoProducts.get(input.productId))) throw new Error("Product not found.");
+  if (!input.productId && !(input.categoryId && (await db.demoCategories.get(input.categoryId)))) throw new Error("Category not found.");
 }
 
 export async function demoCreatePromo(input: PromoInput) {
-  await assertPromoProduct(input.productId);
-  await db.demoPromos.put({ id: crypto.randomUUID(), ...input });
+  await assertPromoTarget(input);
+  await db.demoPromos.put({ id: crypto.randomUUID(), ...input, createdAt: new Date().toISOString() });
 }
 
 export async function demoUpdatePromo(promoId: string, input: PromoInput) {
-  await assertPromoProduct(input.productId);
-  if (!(await db.demoPromos.get(promoId))) throw new Error("Promo not found.");
-  await db.demoPromos.put({ id: promoId, ...input });
+  await assertPromoTarget(input);
+  const existing = await db.demoPromos.get(promoId);
+  if (!existing) throw new Error("Promo not found.");
+  await db.demoPromos.put({ id: promoId, ...input, createdAt: existing.createdAt ?? "" });
 }
 
 export async function demoDeletePromo(promoId: string) {
@@ -1614,7 +1712,7 @@ export async function demoSetAssetDisposal(assetId: string, disposal: { disposed
 async function readOnlineSettings(): Promise<OnlineStoreSettings | null> {
   const row = await db.demoOnlineSettings.get("online");
   if (!row) return null;
-  return { enabled: row.enabled, slug: row.slug, displayName: row.displayName, tagline: row.tagline, whatsapp: row.whatsapp, pickup: row.pickup, delivery: row.delivery, instructions: row.instructions };
+  return { enabled: row.enabled, slug: row.slug, displayName: row.displayName, tagline: row.tagline, whatsapp: row.whatsapp, pickup: row.pickup, delivery: row.delivery, instructions: row.instructions, deliveryFee: row.deliveryFee ?? 0, freeDeliveryFrom: row.freeDeliveryFrom ?? 0 };
 }
 
 /** The switched-on store at this address, as get_storefront() finds it in Supabase. */
@@ -1643,21 +1741,22 @@ export async function demoSaveOnlineListing(listing: OnlineListing) {
 
 /** Same as get_storefront() and online_price() in Supabase: products put online, at the best running promo. */
 export async function demoGetStorefront(slug: string): Promise<Storefront | null> {
-  await seedProducts();
   const settings = await openStoreAt(slug);
   if (!settings) return null;
-  const [products, listings, promos, storeSettings] = await Promise.all([db.demoProducts.toArray(), db.demoOnlineListings.toArray(), db.demoPromos.toArray(), demoGetStoreSettings()]);
+  // The catalog, so each product carries its category id for category promos and offers.
+  const [products, listings, promos, storeSettings] = await Promise.all([demoGetCatalog(), db.demoOnlineListings.toArray(), demoGetPromos(), demoGetStoreSettings()]);
   const listingById = new Map(listings.map((row) => [row.id, row]));
-  const today = localDateKey(new Date());
+  const now = shopClock(storeSettings.timeZone);
   const rows: Storefront["products"] = [];
   for (const product of products) {
     const listing = listingById.get(product.id);
     if (listing && !listing.sellOnline) continue;
-    const promo = bestPromo(promos, product.id, product.price, today);
+    const promo = bestPromo(promos, product, now);
     rows.push({
       id: product.id,
       name: product.name,
-      category: product.category || null,
+      category: product.categoryId ? product.category : null,
+      categoryId: product.categoryId ?? null,
       description: listing?.description ?? "",
       price: product.price,
       unitPrice: promo ? promoPrice(product.price, promo) : product.price,
@@ -1666,12 +1765,13 @@ export async function demoGetStorefront(slug: string): Promise<Storefront | null
     });
   }
   rows.sort((left, right) => (left.category ?? "￿").localeCompare(right.category ?? "￿") || left.name.localeCompare(right.name));
-  return { name: settings.displayName || DEMO_SHOP_NAME, tagline: settings.tagline, whatsapp: settings.whatsapp, pickup: settings.pickup, delivery: settings.delivery, instructions: settings.instructions, taxPct: storeSettings.taxPct, roundingStep: storeSettings.roundingStep, products: rows };
+  const offers = promos.filter((promo) => promo.kind === "buy_get" && promoStatus(promo, now) === "live");
+  return { name: settings.displayName || DEMO_SHOP_NAME, tagline: settings.tagline, whatsapp: settings.whatsapp, pickup: settings.pickup, delivery: settings.delivery, instructions: settings.instructions, taxPct: storeSettings.taxPct, roundingStep: storeSettings.roundingStep, deliveryFee: settings.deliveryFee, freeDeliveryFrom: settings.freeDeliveryFrom, products: rows, offers };
 }
 
 /** Same rules as place_online_order() in Supabase. */
 export async function demoPlaceOnlineOrder(slug: string, orderId: string, input: OrderInput): Promise<string> {
-  return db.transaction("rw", [db.demoOnlineOrders, db.demoOnlineSettings, db.demoOnlineListings, db.demoProducts, db.demoPromos, db.demoLocationStock], async () => {
+  return db.transaction("rw", [db.demoOnlineOrders, db.demoOnlineSettings, db.demoOnlineListings, db.demoProducts, db.demoCategories, db.demoPromos, db.demoLocationStock, db.demoStoreSettings], async () => {
     const settings = await openStoreAt(slug);
     if (!settings) throw new Error("This shop is not taking online orders.");
     const existing = await db.demoOnlineOrders.get(orderId);
@@ -1683,9 +1783,12 @@ export async function demoPlaceOnlineOrder(slug: string, orderId: string, input:
     const orders = await db.demoOnlineOrders.toArray();
     if (orders.filter((order) => order.customerPhone === phone && order.status === "new").length >= 5) throw new Error("You already have 5 orders waiting. Please wait for the shop to reply.");
 
-    const promos = await db.demoPromos.toArray();
-    const today = localDateKey(new Date());
+    const promos = (await db.demoPromos.toArray()).map(normalizePromo);
+    const categories = await db.demoCategories.toArray();
+    const now = shopClock((await demoGetStoreSettings()).timeZone);
     const items: OnlineOrderLine[] = [];
+    // For offers: each line's product, category and normal price.
+    const offerLines: OfferLine[] = [];
     for (const item of input.items) {
       if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 99) throw new Error("Each quantity must be 1 to 99.");
       const product = await db.demoProducts.get(item.productId);
@@ -1694,14 +1797,24 @@ export async function demoPlaceOnlineOrder(slug: string, orderId: string, input:
       if (items.some((line) => line.productId === product.id)) throw new Error(`${product.name} is in the basket twice.`);
       const left = await mainStock(product);
       if (left < item.quantity) throw new Error(`Only ${Math.max(left, 0)} of ${product.name} left.`);
-      const promo = bestPromo(promos, product.id, product.price, today);
-      items.push({ productId: product.id, productName: product.name, quantity: item.quantity, unitPrice: promo ? promoPrice(product.price, promo) : product.price, promoName: promo?.name ?? "" });
+      // Sample products were stored with only a category name; newer ones carry categoryId.
+      const categoryId = categories.find((row) => row.id === (product.categoryId === undefined ? product.category : product.categoryId))?.id ?? null;
+      const promo = bestPromo(promos, { id: product.id, categoryId, price: product.price }, now);
+      const unitPrice = promo ? promoPrice(product.price, promo) : product.price;
+      items.push({ productId: product.id, productName: product.name, quantity: item.quantity, unitPrice, promoName: promo?.name ?? "" });
+      offerLines.push({ key: product.id, productId: product.id, categoryId, unitPrice, normalPrice: product.price, quantity: item.quantity });
     }
+    // "Buy X get Y" offers, as place_online_order() gives them: the free items become lines at price 0.
+    const free = freeUnits(offerLines, promos, now);
+    const priced = splitFree(items.map((line) => ({ ...line, key: line.productId ?? "" })), free, (promo) => promo.name || `Buy ${promo.buyQty} get ${promo.getQty}`)
+      .map((line) => ({ productId: line.productId, productName: line.productName, quantity: line.quantity, unitPrice: line.unitPrice, promoName: line.promoName ?? "" }));
+    items.splice(0, items.length, ...priced);
     const highest = orders.reduce((max, order) => Math.max(max, Number(order.number.replace(/\D/g, "")) || 0), 0);
     const number = `WEB-${String(highest + 1).padStart(4, "0")}`;
+    const itemsTotal = items.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
     await db.demoOnlineOrders.put({
       id: orderId, number, status: "new", customerName: input.name, customerPhone: phone, fulfilment: input.fulfilment, address: input.address, note: input.note,
-      itemsTotal: items.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0), customerId: null, saleId: null, cancelReason: "",
+      itemsTotal, deliveryFee: deliveryFeeFor(itemsTotal, input.fulfilment, settings), customerId: null, saleId: null, cancelReason: "",
       createdAt: new Date().toISOString(), acceptedAt: null, completedAt: null, cancelledAt: null, items,
     });
     return number;
@@ -1714,7 +1827,7 @@ export async function demoGetPublicOrder(orderId: string): Promise<PublicOrder |
   if (!order) return null;
   const [settings, storeSettings] = await Promise.all([readOnlineSettings(), demoGetStoreSettings()]);
   return {
-    number: order.number, status: order.status, customerName: order.customerName, fulfilment: order.fulfilment, itemsTotal: order.itemsTotal, cancelReason: order.cancelReason, createdAt: order.createdAt,
+    number: order.number, status: order.status, customerName: order.customerName, fulfilment: order.fulfilment, itemsTotal: order.itemsTotal, deliveryFee: order.deliveryFee ?? 0, cancelReason: order.cancelReason, createdAt: order.createdAt,
     shopName: settings?.displayName || DEMO_SHOP_NAME, slug: settings?.slug ?? "", whatsapp: settings?.whatsapp ?? "", instructions: settings?.instructions ?? "",
     taxPct: storeSettings.taxPct, roundingStep: storeSettings.roundingStep,
     items: order.items.map((line) => ({ name: line.productName, quantity: line.quantity, unitPrice: line.unitPrice, promoName: line.promoName })),
@@ -1722,7 +1835,8 @@ export async function demoGetPublicOrder(orderId: string): Promise<PublicOrder |
 }
 
 export async function demoGetOnlineOrders(): Promise<OnlineOrder[]> {
-  return (await db.demoOnlineOrders.orderBy("createdAt").reverse().limit(200).toArray());
+  // Orders saved before delivery fees existed have none.
+  return (await db.demoOnlineOrders.orderBy("createdAt").reverse().limit(200).toArray()).map((order) => ({ ...order, deliveryFee: order.deliveryFee ?? 0 }));
 }
 
 /** Same as accept_online_order() in Supabase: the customer found by phone (or added), then a normal sale. */
@@ -1754,6 +1868,17 @@ export async function demoAcceptOnlineOrder(orderId: string, paid: boolean, meth
       paid,
       dueOn: null,
     });
+    // The delivery fee goes on top of the sale afterwards, as accept_online_order() does, so tax, rounding and points cover the goods only.
+    const fee = order.deliveryFee ?? 0;
+    if (fee > 0) {
+      const sale = await db.demoSales.get(saleId);
+      if (sale) await db.demoSales.put({ ...sale, total: sale.total + fee, deliveryFee: fee, paidAmount: paid ? (sale.paidAmount ?? sale.total) + fee : sale.paidAmount ?? 0 });
+      if (paid) {
+        const payment = await db.demoPayments.where("saleId").equals(saleId).first();
+        if (payment) await db.demoPayments.put({ ...payment, amount: payment.amount + fee });
+        else await db.demoPayments.put({ id: crypto.randomUUID(), saleId, amount: fee, method, paidAt: new Date().toISOString(), shiftId: sale?.shiftId ?? null });
+      }
+    }
     await db.demoOnlineOrders.put({ ...order, status: "accepted", saleId, customerId: customer.id, acceptedAt: new Date().toISOString() });
     return saleId;
   });

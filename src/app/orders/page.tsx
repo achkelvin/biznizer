@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { AppNav } from "@/components/top-nav";
 import { text, useLocale, type Text } from "@/lib/locale";
-import { acceptOnlineOrder, getOnlineOrders, getOnlineSettings, onlineTotals, setOnlineOrderStatus, type OnlineOrder, type OnlineOrderStatus, type OnlineStoreSettings } from "@/lib/online-store/repository";
+import { acceptOnlineOrder, getOnlineOrders, getOnlineSettings, onlineTotals, setOnlineOrderStatus, websiteOrderTotal, type OnlineOrder, type OnlineOrderStatus, type OnlineStoreSettings } from "@/lib/online-store/repository";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/sales/repository";
 import { DEFAULT_SETTINGS, getStoreSettings, type StoreSettings } from "@/lib/settings/repository";
 import { getCurrentUserRole, type StoreRole } from "@/lib/supabase/auth";
@@ -71,7 +71,8 @@ export default function OnlineOrdersPage() {
 
   const isManager = role === "owner" || role === "manager";
   const shopName = online?.displayName || t("our shop", "toko kami");
-  const totalsOf = (order: OnlineOrder) => onlineTotals(order.itemsTotal, settings.taxPct, settings.roundingStep);
+  // Website orders were paid on the website, at prices that already include any PPN.
+  const totalsOf = (order: OnlineOrder) => order.source === "website" ? { tax: 0, rounding: 0, deliveryFee: order.deliveryFee, total: websiteOrderTotal(order) } : onlineTotals(order.itemsTotal, settings.taxPct, settings.roundingStep, order.deliveryFee);
   const countOf = (state: OnlineOrderStatus) => orders.filter((order) => order.status === state).length;
   const shown = filter === "all" ? orders : orders.filter((order) => order.status === filter);
   const filters: Array<{ key: Filter; label: string }> = [
@@ -111,7 +112,8 @@ export default function OnlineOrdersPage() {
             <button className="secondary-btn px-3 py-2 text-xs" disabled={isSaving} onClick={() => void load()} type="button">{t("Refresh", "Muat ulang")}</button>
           </div>
         </div>
-        <p className="mb-5 max-w-2xl text-sm leading-6 text-muted">{t("Confirming an order records it as a sale to the customer (added from their WhatsApp number if they are new): stock at the main shop goes down and they earn points. Agree any delivery cost with them first.", "Mengonfirmasi pesanan mencatatnya sebagai penjualan ke pelanggan (ditambahkan dari nomor WhatsApp jika baru): stok toko utama berkurang dan pelanggan mendapat poin. Sepakati dulu ongkos kirim dengan pelanggan.")}</p>
+        <p className="mb-5 max-w-2xl text-sm leading-6 text-muted">{t("Confirming an order records it as a sale to the customer (added from their WhatsApp number if they are new): stock at the main shop goes down and they earn points.", "Mengonfirmasi pesanan mencatatnya sebagai penjualan ke pelanggan (ditambahkan dari nomor WhatsApp jika baru): stok toko utama berkurang dan pelanggan mendapat poin.")}{" "}
+          {online?.deliveryFee ? t("The delivery fee on an order is added to its sale.", "Ongkir pada pesanan ikut ditambahkan ke penjualannya.") : t("Agree any delivery cost with them first.", "Sepakati dulu ongkos kirim dengan pelanggan.")}</p>
 
         {loaded && isManager && !online?.enabled ? (
           <p className="mb-5 rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-brand-strong">
@@ -136,12 +138,14 @@ export default function OnlineOrdersPage() {
                   <div className="min-w-0">
                     <p className="font-semibold text-ink">{order.number} · {order.customerName}</p>
                     <p className="mt-1 text-xs text-muted">{formatDate(order.createdAt)} · +{order.customerPhone} · {order.fulfilment === "delivery" ? t("Delivery", "Dikirim") : t("Pickup", "Ambil sendiri")}</p>
+                    {order.source === "website" ? <p className="mt-1 text-xs font-semibold text-success">{t("Paid on the website", "Dibayar di situs web")}{order.paymentMethod ? ` · ${paymentLabel(order.paymentMethod)}` : ""}</p> : null}
                   </div>
                   <span className={`pill text-xs ${order.status === "new" ? "bg-brand-soft text-brand-strong" : order.status === "cancelled" ? "bg-white/70 text-muted" : "bg-success-soft text-success"}`}>{statusLabel(order)}</span>
                 </div>
 
                 {order.fulfilment === "delivery" && order.address ? <p className="mt-3 whitespace-pre-line rounded-xl bg-white/60 px-3 py-2 text-sm"><span className="font-semibold">{t("Deliver to: ", "Kirim ke: ")}</span>{order.address}</p> : null}
                 {order.note ? <p className="mt-2 text-sm text-muted">{t("Note", "Catatan")}: {order.note}</p> : null}
+                {order.status === "new" && order.holdReason ? <p className="mt-2 rounded-xl bg-danger-soft px-3 py-2 text-sm text-brand-strong"><span className="font-semibold">{t("Not recorded yet: ", "Belum dicatat: ")}</span>{order.holdReason}</p> : null}
 
                 <ul className="mt-3 divide-y divide-ink/10 text-sm">
                   {order.items.map((item, index) => (
@@ -149,14 +153,16 @@ export default function OnlineOrdersPage() {
                       <span className="min-w-0">
                         {item.quantity} × {item.productName}
                         {item.promoName ? <span className="ml-1 text-xs font-semibold text-success">{item.promoName}</span> : null}
-                        {item.productId ? null : <span className="ml-1 text-xs font-semibold text-brand-strong">{t("(product deleted)", "(produk dihapus)")}</span>}
+                        {item.productId ? null : order.source === "website" ? <span className="ml-1 text-xs font-semibold text-brand-strong">{t(`(no product has SKU ${item.sku ?? ""})`, `(tidak ada produk dengan SKU ${item.sku ?? ""})`)}</span> : <span className="ml-1 text-xs font-semibold text-brand-strong">{t("(product deleted)", "(produk dihapus)")}</span>}
                       </span>
-                      <span className="shrink-0">{formatMoney(item.quantity * item.unitPrice)}</span>
+                      <span className={`shrink-0 ${item.unitPrice === 0 ? "font-semibold text-success" : ""}`}>{item.unitPrice === 0 ? t("Free", "Gratis") : formatMoney(item.quantity * item.unitPrice)}</span>
                     </li>
                   ))}
                 </ul>
                 <p className="mt-2 text-right text-sm">
                   {totals.tax ? <span className="text-muted">{t(`incl. tax ${formatMoney(totals.tax)} · `, `termasuk pajak ${formatMoney(totals.tax)} · `)}</span> : null}
+                  {order.discount ? <span className="text-muted">{t(`discount ${formatMoney(order.discount)} · `, `diskon ${formatMoney(order.discount)} · `)}</span> : null}
+                  {totals.deliveryFee ? <span className="text-muted">{t(`delivery ${formatMoney(totals.deliveryFee)} · `, `ongkir ${formatMoney(totals.deliveryFee)} · `)}</span> : null}
                   <span className="font-semibold">{t("Total", "Total")} {formatMoney(totals.total)}</span>
                 </p>
 
@@ -172,6 +178,12 @@ export default function OnlineOrdersPage() {
                       <button className={`${rowActionClass} bg-brand-strong text-white hover:bg-ink`} disabled={isSaving} type="submit">{t("Turn down", "Tolak")}</button>
                       <button className={`${rowActionClass} text-muted hover:bg-white/70`} onClick={() => setDeclining(null)} type="button">{t("Cancel", "Batal")}</button>
                     </form>
+                  ) : order.status === "new" && order.source === "website" ? (
+                    <>
+                      {/* Already paid on the website: Confirm records it the website's way, once the reason above is fixed. */}
+                      <button className={`${rowActionClass} bg-ink text-white hover:bg-brand-strong`} disabled={isSaving} onClick={() => void run(text("Recording...", "Mencatat..."), text(`${order.number} recorded as a sale`, `${order.number} dicatat sebagai penjualan`), () => acceptOnlineOrder(order.id, true, order.paymentMethod ?? "other"))} type="button">{t("Confirm", "Konfirmasi")}</button>
+                      <button className={`${rowActionClass} text-brand-strong hover:bg-danger-soft`} disabled={isSaving} onClick={() => setDeclining({ orderId: order.id, reason: "" })} type="button">{t("Turn down", "Tolak")}</button>
+                    </>
                   ) : order.status === "new" ? (
                     <>
                       <label className="sr-only" htmlFor={`method-${order.id}`}>{t("Paid by", "Dibayar dengan")}</label>

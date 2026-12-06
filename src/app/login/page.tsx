@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { LanguageSwitch } from "@/components/locale-controls";
@@ -15,6 +15,11 @@ export default function LoginPage() {
   const [mode, setMode] = useState<"sign-in" | "sign-up">("sign-in");
   const [error, setError] = useState<Text | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const pageTitle = mode === "sign-in" ? t("Sign in", "Masuk") : t("Create account", "Buat akun");
+
+  useEffect(() => {
+    document.title = `${pageTitle} · Biznizer`;
+  }, [pageTitle]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
