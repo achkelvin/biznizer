@@ -45,6 +45,14 @@ export type ProductionResults = {
   averageCostPerUnit: number;
 };
 
+/**
+ * Rounds a count of items up to a whole number, ignoring the tiny floating-point error that
+ * multiplying by a percentage leaves behind (5 x 10 x 1.1 is 55.00000000000001, not 56 bottles).
+ */
+function wholeItemsNeeded(count: number) {
+  return Math.ceil(Number(count.toFixed(6)));
+}
+
 export function calculateProduction(inputs: ProductionInputs): ProductionResults {
   const concentration = inputs.concentration / 100;
   const buffer = 1 + inputs.buffer / 100;
@@ -54,8 +62,8 @@ export function calculateProduction(inputs: ProductionInputs): ProductionResults
   const totalLiquidBuffered = liquidPerScent * inputs.numScents * buffer;
   const totalOil = totalLiquidBuffered * concentration;
   const totalAlcohol = totalLiquidBuffered - totalOil;
-  const bottles30Needed = Math.ceil(inputs.qty30 * inputs.numScents * packagingBuffer);
-  const bottles10Needed = Math.ceil(inputs.qty10 * inputs.numScents * packagingBuffer);
+  const bottles30Needed = wholeItemsNeeded(inputs.qty30 * inputs.numScents * packagingBuffer);
+  const bottles10Needed = wholeItemsNeeded(inputs.qty10 * inputs.numScents * packagingBuffer);
   const labelsNeeded = bottles30Needed + bottles10Needed;
   const boxesNeeded = bottles30Needed;
   const oilCostTotal = totalOil * inputs.oilCostPerMl;

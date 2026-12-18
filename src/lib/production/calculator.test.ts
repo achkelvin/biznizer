@@ -41,6 +41,13 @@ describe("calculateProduction", () => {
     expect(result.totalUnits).toBe(30);
   });
 
+  it("does not order an extra bottle because of floating-point error", () => {
+    // 5 x 10 x 1.1 is 55.00000000000001 in floating point, which must still mean 55 bottles.
+    const batch = calculateProduction({ ...baseInputs, numScents: 10, qty30: 5, qty10: 5, packagingBuffer: 10 });
+    expect(batch.bottles30Needed).toBe(55);
+    expect(batch.bottles10Needed).toBe(55);
+  });
+
   it("adds every cost line into the grand total", () => {
     const lines = result.oilCostTotal + result.alcoholCostTotal + result.bottle30CostTotal + result.bottle10CostTotal + result.labelCostTotal + result.boxCostTotal + result.toolsCostTotal;
     expect(result.alcoholCostTotal).toBeCloseTo(30800);
