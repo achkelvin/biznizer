@@ -93,8 +93,11 @@ Before submitting changes, run:
 
 ```bash
 npm run lint
+npm test
 npm run build
 ```
+
+Unit tests use [Vitest](https://vitest.dev) and live next to the code they cover as `*.test.ts` files under `src/`. Use `npm run test:watch` to re-run them while you work. GitHub Actions runs lint and the unit tests on every push and pull request.
 
 ### Deploy for cross-device testing
 
