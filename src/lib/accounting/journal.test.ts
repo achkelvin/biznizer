@@ -97,6 +97,14 @@ describe("materials and production", () => {
     expect(entries.map(booked)).toEqual([{ inventory_materials: 100000, payables: -100000 }]);
   });
 
+  it("owes the bill's amount when the unit cost was rounded, so paying it clears the debt", () => {
+    // 100,000 for 30,000 ml is stored as 3.3333 per ml, which multiplies back to 99,999.
+    const paid = { id: "x1", payableId: "b1", amount: 100000, method: "cash", paidAt: at("2026-01-25") } as PayablePayment;
+    const entries = journal({ materialMovements: [material("m1", "purchase", 30000, 3.3333)], payables: [bill], payablePayments: [paid] });
+    expect(booked(entries[0])).toEqual({ inventory_materials: 100000, payables: -100000 });
+    expect(balanceOf(entries, "payables")).toBe(0);
+  });
+
   it("turns everything used for a batch into perfume stock in one entry", () => {
     const entries = journal({ materialMovements: [material("m2", "production", -300, 100, "Batch 1"), material("m3", "production", -2, 5000, "Batch 1")] });
     expect(entries.map(booked)).toEqual([{ inventory_goods: 40000, inventory_materials: -40000 }]);

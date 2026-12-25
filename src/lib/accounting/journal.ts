@@ -215,11 +215,14 @@ export function buildJournal(sources: AccountingSources, today: string = localDa
     const value = Math.abs(movement.quantityDelta) * movement.unitCost;
     const amountText = `${Math.abs(movement.quantityDelta)} ${movement.unit} ${movement.materialName}`;
     if (movement.reason === "purchase") {
-      const onCredit = billForMovement.has(movement.id);
+      const bill = billForMovement.get(movement.id);
+      const onCredit = bill !== undefined;
+      // The unit cost is stored rounded, so a bill's own amount is what is really owed.
+      const cost = bill?.amount ?? value;
       const from = movement.supplierName ? ` · ${movement.supplierName}` : "";
       push(makeEntry(
         { id: `purchase:${movement.id}`, date: localDateKey(movement.createdAt), at: movement.createdAt, source: "purchase", description: onCredit ? text(`Bought ${amountText}, not paid yet${from}`, `Beli ${amountText}, belum dibayar${from}`) : text(`Bought ${amountText}${from}`, `Beli ${amountText}${from}`), href: "/materials", manualId: null },
-        [dr("inventory_materials", value), cr(onCredit ? "payables" : "cash", value)],
+        [dr("inventory_materials", cost), cr(onCredit ? "payables" : "cash", cost)],
       ));
     } else if (movement.reason === "production") {
       // One entry per batch: everything used for it, made into perfume stock at cost.
